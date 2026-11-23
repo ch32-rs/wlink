@@ -25,6 +25,8 @@ Frame shape: `81 0d LEN SUB [ARGS…]`.
 | `0x0e` | `SetRSTPin` | `0e 13` / `0e 14` / `0e 15` | `()` | Drive RST low / high / floating |
 | `0x0f` | `EraseCodeFlash::ByPowerOff` | `0f riscvchip` | `()` | Power-cycle erase; see the length caveat below |
 | `0x11` | — | `11 …` | — | `unverified`, capture labels it `SetAccessAddress` |
+| `0x17` | `GetMcuMemorySplit` | `17` | `u8` | SRAM_CODE_MODE (USER[7:5]); CH32V30X, see [SRAM/CODE split](#sramcode-split-sram_code_mode) |
+| `0x18` | `SetMcuMemorySplit(mode)` | `18 mode` | `u8` | Set SRAM_CODE_MODE; response echoes `0x18` as ACK |
 | `0xee` | `SetSdiPrintEnabled` | `ee 00` (on) / `ee 01` (off) | `u8` | `0x00` success, `0xff` unsupported |
 | `0xff` | `OptEnd` | `ff` | `()` | Detach / end the session |
 
@@ -69,6 +71,30 @@ The `riscvchip` argument is the one-byte family code from
 feature. Captures also show `81 0d 02 ee 00` / `02` / `03` labelled
 `SetSDLineMode`; this three-value form is `unverified` and not implemented by
 wlink. wlink only uses `ee 00` (enable) and `ee 01` (disable).
+
+## SRAM/CODE split (`SRAM_CODE_MODE`)
+
+`wlink mem-split get|set` uses a family-dependent path:
+
+- CH32V30X: `0x0d / 0x17` (read, `81 0d 01 17`) and `0x0d / 0x18` (write, `81 0d 02 18 <mode>`, response `18`).
+- CH32V20X: the legacy `0x0d / 0x04` and `0x0d / 0x05` pair.
+
+CH32V30X mode mapping (CH32FV2x_V3xRM, USER[7:5]), confirmed by USB captures of WCH's official tool:
+
+| Mode bits | Value | Split |
+| --- | --- | --- |
+| `00x` | `0x00` / `0x01` | CODE-192KB + RAM-128KB |
+| `01x` | `0x02` / `0x03` | CODE-224KB + RAM-96KB |
+| `10x` | `0x04` / `0x05` | CODE-256KB + RAM-64KB |
+| `110` | `0x06` | CODE-128KB + RAM-192KB |
+| `111` | `0x07` | CODE-288KB + RAM-32KB |
+
+Observed set/read pairs on CH32V30X: set `0x01` → read `0x01`, set `0x03` → `0x03`,
+set `0x05` → `0x05`, set `0x07` → `0x07`.
+
+CH32V20X profiles: `0x00` CODE-128KB + RAM-64KB, `0x02` CODE-144KB + RAM-48KB,
+`0x04` CODE-160KB + RAM-32KB. The legacy read often returns the split index `0..2`
+instead of the bit pattern.
 
 ## Session lifecycle
 
