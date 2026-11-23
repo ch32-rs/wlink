@@ -210,9 +210,7 @@ impl Commands {
             | Self::MemSplit {
                 cmd: MemSplit::Set { .. },
             } => true,
-            Self::MemSplit {
-                cmd: MemSplit::Get,
-            }
+            Self::MemSplit { cmd: MemSplit::Get }
             | Self::Dump { .. }
             | Self::Regs {}
             | Self::Status {}
@@ -610,11 +608,7 @@ fn main() -> Result<()> {
                     MemSplit::Get => {
                         let mode = sess.get_mcu_mem_split()?;
                         let profile = decode_mcu_mem_split_mode(sess.chip_family, mode);
-                        log::info!(
-                            "MCU Memory Split: 0x{:02x} ({})",
-                            mode,
-                            profile
-                        );
+                        log::info!("MCU Memory Split: 0x{:02x} ({})", mode, profile);
                         println!("0x{mode:02x} ({profile})");
                     }
                     MemSplit::Set { mode, no_verify } => {
@@ -628,8 +622,7 @@ fn main() -> Result<()> {
                             let read_back = sess.get_mcu_mem_split()?;
                             let read_profile =
                                 decode_mcu_mem_split_mode(sess.chip_family, read_back);
-                            if !is_same_mcu_mem_split_profile(sess.chip_family, mode, read_back)
-                            {
+                            if !is_same_mcu_mem_split_profile(sess.chip_family, mode, read_back) {
                                 return Err(wlink::Error::Custom(format!(
                                     "MCU Memory Split verify failed: wrote 0x{mode:02x} ({profile}), read back 0x{read_back:02x} ({read_profile})"
                                 ))
@@ -677,10 +670,7 @@ pub fn parse_number(s: &str) -> std::result::Result<u32, String> {
     }
 }
 
-pub fn parse_mem_split_mode_for_chip(
-    s: &str,
-    chip: RiscvChip,
-) -> std::result::Result<u8, String> {
+pub fn parse_mem_split_mode_for_chip(s: &str, chip: RiscvChip) -> std::result::Result<u8, String> {
     let norm = s.trim().to_lowercase().replace('_', "-");
 
     let canonical = match chip {
@@ -792,6 +782,7 @@ mod tests {
             vec!["wlink", "set-power", "enable3v3"],
             vec!["wlink", "mode-switch", "--rv"],
             vec!["wlink", "sdi-print", "enable"],
+            vec!["wlink", "mem-split", "set", "224-96"],
         ] {
             let cli = Cli::try_parse_from(args.clone()).unwrap();
             assert!(
@@ -817,6 +808,7 @@ mod tests {
             vec!["wlink", "dump", "0x08000000", "16"],
             vec!["wlink", "regs"],
             vec!["wlink", "dev"],
+            vec!["wlink", "mem-split", "get"],
         ] {
             let cli = Cli::try_parse_from(args.clone()).unwrap();
             assert!(

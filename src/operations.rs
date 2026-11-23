@@ -226,7 +226,10 @@ impl ProbeSession {
     /// For other chips that support RAM/ROM mode, it falls back to legacy `0x0d/0x04`.
     pub fn get_mcu_mem_split(&mut self) -> Result<u8> {
         if self.chip_family.support_mcu_mem_split_cmds() {
-            match self.probe.send_command(commands::control::GetMcuMemorySplit) {
+            match self
+                .probe
+                .send_command(commands::control::GetMcuMemorySplit)
+            {
                 Ok(mode) => return Ok(mode),
                 Err(err) => {
                     log::debug!(
