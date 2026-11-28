@@ -104,6 +104,9 @@ enum Commands {
         /// Open serial port(print only) before the reset, so the first output is captured
         #[arg(long, default_value = "false")]
         watch_serial: bool,
+        /// Baud rate for the serial port
+        #[arg(long, default_value = "115200", value_parser = parse_number)]
+        baudrate: u32,
         /// Path to the firmware file to flash
         path: String,
     },
@@ -144,6 +147,9 @@ enum Commands {
         /// Open serial port(SDI print) before the reset, so the first output is captured
         #[arg(long, default_value = "false")]
         watch_serial: bool,
+        /// Baud rate for the serial port
+        #[arg(long, default_value = "115200", value_parser = parse_number)]
+        baudrate: u32,
     },
     /// Debug, check status
     Status {},
@@ -374,6 +380,7 @@ fn main() -> Result<()> {
                     path,
                     enable_sdi_print,
                     watch_serial,
+                    baudrate,
                 } => {
                     sess.dump_info()?;
 
@@ -419,7 +426,7 @@ fn main() -> Result<()> {
                         // Open the serial port first, so the WCH-Link is ready to
                         // capture output from the very first byte after reset
                         let serial = if watch_serial {
-                            Some(wlink::probe::open_serial_port()?)
+                            Some(wlink::probe::open_serial_port(baudrate)?)
                         } else {
                             None
                         };
@@ -453,13 +460,14 @@ fn main() -> Result<()> {
                     mode,
                     enable_sdi_print,
                     watch_serial,
+                    baudrate,
                 } => {
                     log::info!("Reset {:?}", mode);
 
                     // Open the serial port first, so the WCH-Link is ready to
                     // capture output from the very first byte after reset
                     let serial = if watch_serial {
-                        Some(wlink::probe::open_serial_port()?)
+                        Some(wlink::probe::open_serial_port(baudrate)?)
                     } else {
                         None
                     };
