@@ -385,8 +385,9 @@ impl WchLink {
     }
 }
 
-/// Helper for SDI print
-pub fn watch_serial() -> Result<()> {
+/// Find and open the WCH-Link serial port, so it is ready to capture output
+/// before the target is reset and resumed
+pub fn open_serial_port() -> Result<Box<dyn serialport::SerialPort>> {
     use serialport::SerialPortType;
 
     let port_info = serialport::available_ports()?
@@ -399,14 +400,21 @@ pub fn watch_serial() -> Result<()> {
             }
         })
         .ok_or_else(|| Error::Custom("No serial port found".to_string()))?;
+
     log::debug!("Opening serial port: {:?}", port_info.port_name);
 
-    let mut port = serialport::new(&port_info.port_name, 115200)
+    let port = serialport::new(&port_info.port_name, 115200)
         .timeout(std::time::Duration::from_millis(1000))
         .open()?;
 
     log::trace!("Serial port opened: {:?}", port);
 
+    Ok(port)
+}
+
+/// Read from the WCH-Link serial port forever, printing each line with a
+/// timestamp
+pub fn watch_serial_loop(port: &mut dyn serialport::SerialPort) -> Result<()> {
     let mut endl = true;
     loop {
         let mut buf = [0u8; 1024];

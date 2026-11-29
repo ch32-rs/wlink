@@ -101,7 +101,7 @@ enum Commands {
         /// Enable SDI print after reset
         #[arg(long, default_value = "false")]
         enable_sdi_print: bool,
-        /// Open serial port(print only) after reset
+        /// Open serial port(print only) before the reset, so the first output is captured
         #[arg(long, default_value = "false")]
         watch_serial: bool,
         /// Path to the firmware file to flash
@@ -141,7 +141,7 @@ enum Commands {
         /// Enable SDI print after reset
         #[arg(long, default_value = "false")]
         enable_sdi_print: bool,
-        /// Open serial port(SDI print) after reset
+        /// Open serial port(SDI print) before the reset, so the first output is captured
         #[arg(long, default_value = "false")]
         watch_serial: bool,
     },
@@ -416,6 +416,14 @@ fn main() -> Result<()> {
                     if !no_run {
                         log::info!("Now reset...");
 
+                        // Open the serial port first, so the WCH-Link is ready to
+                        // capture output from the very first byte after reset
+                        let serial = if watch_serial {
+                            Some(wlink::probe::open_serial_port()?)
+                        } else {
+                            None
+                        };
+
                         sess.soft_reset()?;
                         sess.ensure_mcu_resume()?;
 
@@ -425,8 +433,9 @@ fn main() -> Result<()> {
                             will_detach = false;
                             log::info!("Now connect to the WCH-Link serial port to read SDI print");
                         }
-                        if watch_serial {
-                            wlink::probe::watch_serial()?;
+
+                        if let Some(mut serial) = serial {
+                            wlink::probe::watch_serial_loop(&mut *serial)?;
                         } else {
                             sleep(Duration::from_millis(500));
                         }
@@ -446,6 +455,15 @@ fn main() -> Result<()> {
                     watch_serial,
                 } => {
                     log::info!("Reset {:?}", mode);
+
+                    // Open the serial port first, so the WCH-Link is ready to
+                    // capture output from the very first byte after reset
+                    let serial = if watch_serial {
+                        Some(wlink::probe::open_serial_port()?)
+                    } else {
+                        None
+                    };
+
                     match mode {
                         ResetMode::Quit => {
                             sess.probe.send_command(commands::Reset::Soft)?;
@@ -471,8 +489,8 @@ fn main() -> Result<()> {
                         will_detach = false;
                         log::info!("Now connect to the WCH-Link serial port to read SDI print");
                     }
-                    if watch_serial {
-                        wlink::probe::watch_serial()?;
+                    if let Some(mut serial) = serial {
+                        wlink::probe::watch_serial_loop(&mut *serial)?;
                     } else {
                         sleep(Duration::from_millis(300));
                     }
