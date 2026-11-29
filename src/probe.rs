@@ -418,31 +418,95 @@ pub fn open_serial_port(baud_rate: u32) -> Result<Box<dyn serialport::SerialPort
 
 /// Read from the WCH-Link serial port forever, printing each line with a
 /// timestamp
+/// A single logical line break produced from the UART byte stream, along with
+/// any text that should be printed for it.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+enum LineAction {
+    /// Print a character as part of the current line.
+    Char(char),
+    /// Print a timestamp followed by the first character of a new line.
+    LineStart(char),
+    /// Print a bare newline (end of the current line).
+    Newline,
+    /// Print a timestamped blank line (consecutive line breaks).
+    BlankLine,
+    /// Print nothing (second half of a coalesced CRLF pair).
+    Skip,
+}
+
+/// Stateful, line-oriented formatter for UART output. Tracks whether we are
+/// at the start of a line and whether the previous character was a carriage
+/// return, so that a CRLF sequence is coalesced into a single line break
+/// (even when the pair is split across two reads).
+#[derive(Debug)]
+struct LineFormatter {
+    /// True when we have not yet printed any text on the current line.
+    endl: bool,
+    /// True when the previously fed character was a '\r'.
+    prev_cr: bool,
+}
+
+impl LineFormatter {
+    fn new() -> Self {
+        // Start at the beginning of a line so the first character is
+        // timestamped, matching the original inline behaviour.
+        Self {
+            endl: true,
+            prev_cr: false,
+        }
+    }
+
+    /// Feed a single character, returning the action to print for it and
+    /// updating the internal state.
+    fn feed(&mut self, c: char) -> LineAction {
+        // A CRLF sequence is a single line break: the '\r' already produced a
+        // newline, so drop the following '\n'.
+        if c == '\n' && self.prev_cr {
+            self.prev_cr = false;
+            return LineAction::Skip;
+        }
+
+        let action = if c == '\r' || c == '\n' {
+            if self.endl {
+                LineAction::BlankLine
+            } else {
+                self.endl = true;
+                LineAction::Newline
+            }
+        } else if self.endl {
+            self.endl = false;
+            LineAction::LineStart(c)
+        } else {
+            LineAction::Char(c)
+        };
+
+        self.prev_cr = c == '\r';
+        action
+    }
+}
+
+/// Read from the WCH-Link serial port forever, printing each line with a
+/// timestamp
 pub fn watch_serial_loop(port: &mut dyn serialport::SerialPort) -> Result<()> {
-    let mut endl = true;
+    let mut fmt = LineFormatter::new();
     loop {
         let mut buf = [0u8; 1024];
         match port.read(&mut buf) {
             Ok(n) => {
                 let s = String::from_utf8_lossy(&buf[..n]);
                 for c in s.chars() {
-                    if c == '\r' || c == '\n' {
-                        if endl {
-                            // continous line break
-                            println!("{}:", chrono::Local::now());
-                        } else {
-                            endl = true;
-                            println!()
+                    match fmt.feed(c) {
+                        LineAction::Char(ch) => print!("{}", ch),
+                        LineAction::LineStart(ch) => {
+                            print!(
+                                "{}: {}",
+                                chrono::Local::now().format("%Y-%m-%d %H:%M:%S%.3f"),
+                                ch
+                            );
                         }
-                    } else if endl {
-                        print!(
-                            "{}: {}",
-                            chrono::Local::now().format("%Y-%m-%d %H:%M:%S%.3f"),
-                            c
-                        );
-                        endl = false;
-                    } else {
-                        print!("{}", c);
+                        LineAction::Newline => println!(),
+                        LineAction::BlankLine => println!("{}:", chrono::Local::now()),
+                        LineAction::Skip => {}
                     }
                 }
             }
@@ -456,6 +520,105 @@ pub fn watch_serial_loop(port: &mut dyn serialport::SerialPort) -> Result<()> {
 mod tests {
     use super::*;
     use crate::usb_device::AttachedDevice;
+
+    /// Feed `input` through a fresh `LineFormatter` and return the actions.
+    fn actions(input: &str) -> Vec<LineAction> {
+        let mut f = LineFormatter::new();
+        input.chars().map(|c| f.feed(c)).collect()
+    }
+
+    /// Number of logical line breaks (Newline + BlankLine) in the actions.
+    fn line_breaks(actions: &[LineAction]) -> usize {
+        actions
+            .iter()
+            .filter(|a| matches!(a, LineAction::Newline | LineAction::BlankLine))
+            .count()
+    }
+
+    #[test]
+    fn crlf_is_coalesced_into_a_single_line_break() {
+        let a = actions("hello\r\nworld");
+        assert_eq!(
+            line_breaks(&a),
+            1,
+            "CRLF must be a single line break: {a:?}"
+        );
+        assert_eq!(
+            a,
+            vec![
+                LineAction::LineStart('h'),
+                LineAction::Char('e'),
+                LineAction::Char('l'),
+                LineAction::Char('l'),
+                LineAction::Char('o'),
+                LineAction::Newline,
+                LineAction::Skip,
+                LineAction::LineStart('w'),
+                LineAction::Char('o'),
+                LineAction::Char('r'),
+                LineAction::Char('l'),
+                LineAction::Char('d'),
+            ]
+        );
+    }
+
+    #[test]
+    fn lone_lf_and_lone_cr_are_each_a_single_line_break() {
+        assert_eq!(line_breaks(&actions("a\nb")), 1);
+        assert_eq!(line_breaks(&actions("a\rb")), 1);
+    }
+
+    #[test]
+    fn consecutive_newlines_still_yield_blank_lines() {
+        // Two genuine line breaks -> one bare newline + one blank line.
+        let a = actions("a\n\nb");
+        assert_eq!(line_breaks(&a), 2, "expected two line breaks: {a:?}");
+        assert_eq!(
+            a,
+            vec![
+                LineAction::LineStart('a'),
+                LineAction::Newline,
+                LineAction::BlankLine,
+                LineAction::LineStart('b'),
+            ]
+        );
+    }
+
+    #[test]
+    fn double_cr_is_two_line_breaks() {
+        let a = actions("a\r\rb");
+        assert_eq!(line_breaks(&a), 2, "expected two line breaks: {a:?}");
+    }
+
+    #[test]
+    fn lf_after_cr_is_coalesced_but_lf_after_lf_is_not() {
+        // "a\n\r\nb" is two distinct line breaks (LF, then CRLF).
+        assert_eq!(line_breaks(&actions("a\n\r\nb")), 2);
+    }
+
+    #[test]
+    fn crlf_split_across_feeds_is_still_coalesced() {
+        // Simulate the '\r' and '\n' arriving in separate reads.
+        let mut f = LineFormatter::new();
+        let _ = f.feed('a');
+        let _ = f.feed('\r');
+        let skip = f.feed('\n');
+        assert_eq!(
+            skip,
+            LineAction::Skip,
+            "the LF after a CR must be coalesced"
+        );
+        assert_eq!(f.feed('b'), LineAction::LineStart('b'));
+    }
+
+    #[test]
+    fn cr_not_followed_by_lf_is_a_plain_line_break() {
+        let mut f = LineFormatter::new();
+        let _ = f.feed('a');
+        assert_eq!(f.feed('\r'), LineAction::Newline);
+        // A non-LF character after the CR must not be swallowed.
+        assert_eq!(f.feed('b'), LineAction::LineStart('b'));
+    }
 
     fn attached(index: usize, serial: Option<&str>, serial_selectable: bool) -> AttachedDevice {
         AttachedDevice {
