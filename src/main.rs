@@ -415,7 +415,10 @@ fn main() -> Result<()> {
 
                     if !no_run {
                         log::info!("Now reset...");
+
                         sess.soft_reset()?;
+                        sess.ensure_mcu_resume()?;
+
                         if enable_sdi_print {
                             sess.set_sdi_print_enabled(true)?;
 
@@ -448,6 +451,7 @@ fn main() -> Result<()> {
                             sess.probe.send_command(commands::Reset::Soft)?;
                         }
                         ResetMode::Run => {
+                            sess.soft_reset()?;
                             sess.ensure_mcu_resume()?;
                         }
                         ResetMode::Halt => {
