@@ -291,216 +291,232 @@ fn main() -> Result<()> {
             let probe = WchLink::open_nth(device)?;
             let mut sess = ProbeSession::attach(probe, cli.chip, cli.speed)?;
 
-            match command {
-                Commands::Dev {} => {
-                    // dev only
-                }
-                Commands::Dump {
-                    address,
-                    length,
-                    filename,
-                } => {
-                    log::info!(
-                        "Read memory from 0x{:08x} to 0x{:08x}",
-                        address,
-                        address + length
-                    );
-
-                    let out = sess.read_memory(address, length)?;
-
-                    if let Some(fname) = filename {
-                        std::fs::write(&fname, &out)?;
-                        log::info!("{} bytes written to file {}", length, &fname);
-                    } else {
-                        println!(
-                            "{}",
-                            nu_pretty_hex::config_hex(
-                                &out,
-                                nu_pretty_hex::HexConfig {
-                                    title: true,
-                                    ascii: true,
-                                    address_offset: address as _,
-                                    ..Default::default()
-                                },
-                            )
-                        );
+            // Run the command first, then always detach when required, even
+            // when it failed: skipping OptEnd leaves the probe in a state
+            // where the next attach may be refused. The command's own error
+            // stays the primary one.
+            let dispatch_result = run_command(&mut sess, command, &mut will_detach);
+            if will_detach && let Err(detach_err) = sess.detach_chip() {
+                match dispatch_result {
+                    Err(e) => {
+                        log::warn!("Detach also failed: {detach_err}");
+                        return Err(e);
                     }
+                    Ok(()) => return Err(detach_err.into()),
                 }
-                Commands::Regs {} => {
-                    log::info!("Dump GPRs");
-                    sess.dump_regs()?;
-                    sess.dump_pmp_csrs()?;
-                }
-                Commands::WriteReg { reg, value } => {
-                    let regno = reg as u16;
-                    log::info!("Set reg 0x{:04x} to 0x{:08x}", regno, value);
-                    sess.write_reg(regno, value)?;
-                }
-                Commands::WriteMem { address, value } => {
-                    log::info!("Write memory 0x{:08x} to 0x{:08x}", value, address);
-                    sess.write_mem32(address, value)?;
-                }
-                Commands::Halt {} => {
-                    log::info!("Halt MCU");
-                    sess.reset_debug_module()?;
-                    sess.ensure_mcu_halt()?;
-
-                    will_detach = false; // detach will resume the MCU
-
-                    let dmstatus: regs::Dmstatus = sess.probe.read_dmi_reg()?;
-                    log::info!("{dmstatus:#x?}");
-                }
-                Commands::Resume {} => {
-                    log::info!("Resume MCU");
-                    sess.ensure_mcu_resume()?;
-
-                    let dmstatus: regs::Dmstatus = sess.probe.read_dmi_reg()?;
-                    log::info!("{dmstatus:#?}");
-                }
-                Commands::Erase { method } => {
-                    log::info!("Erase Flash...");
-                    match method {
-                        EraseMode::Default => {
-                            sess.erase_flash()?;
-                        }
-                        _ => unreachable!(),
-                    }
-                    log::info!("Erase done");
-                }
-                Commands::Flash {
-                    address,
-                    erase,
-                    no_run,
-                    path,
-                    enable_sdi_print,
-                    watch_serial,
-                } => {
-                    sess.dump_info()?;
-
-                    if erase {
-                        log::info!("Erase Flash");
-                        sess.erase_flash()?;
-                    }
-
-                    let firmware = read_firmware_from_file(path)?;
-
-                    match firmware {
-                        Firmware::Binary(data) => {
-                            let start_address =
-                                address.unwrap_or_else(|| sess.chip_family.code_flash_start());
-                            log::info!("Flashing {} bytes to 0x{:08x}", data.len(), start_address);
-                            sess.write_flash(&data, start_address)?;
-                        }
-                        Firmware::Sections(sections) => {
-                            // Flash section by section
-                            if address.is_some() {
-                                log::warn!("--address is ignored when flashing ELF or ihex");
-                            }
-                            for section in sections {
-                                let start_address =
-                                    sess.chip_family.fix_code_flash_start(section.address);
-                                log::info!(
-                                    "Flashing {} bytes to 0x{:08x}",
-                                    section.data.len(),
-                                    start_address
-                                );
-                                sess.write_flash(&section.data, start_address)?;
-                            }
-                        }
-                    }
-
-                    log::info!("Flash done");
-
-                    sleep(Duration::from_millis(500));
-
-                    if !no_run {
-                        log::info!("Now reset...");
-                        sess.soft_reset()?;
-                        if enable_sdi_print {
-                            sess.set_sdi_print_enabled(true)?;
-
-                            will_detach = false;
-                            log::info!("Now connect to the WCH-Link serial port to read SDI print");
-                        }
-                        if watch_serial {
-                            wlink::probe::watch_serial()?;
-                        } else {
-                            sleep(Duration::from_millis(500));
-                        }
-                    }
-                }
-                Commands::Unprotect {} => {
-                    log::info!("Unprotect Flash");
-                    sess.unprotect_flash()?;
-                }
-                Commands::Protect {} => {
-                    log::info!("Protect Flash");
-                    sess.protect_flash()?;
-                }
-                Commands::Reset {
-                    mode,
-                    enable_sdi_print,
-                    watch_serial,
-                } => {
-                    log::info!("Reset {:?}", mode);
-                    match mode {
-                        ResetMode::Quit => {
-                            sess.probe.send_command(commands::Reset::Soft)?;
-                        }
-                        ResetMode::Run => {
-                            sess.ensure_mcu_resume()?;
-                        }
-                        ResetMode::Halt => {
-                            sess.ensure_mcu_halt()?;
-
-                            will_detach = false; // detach will resume the MCU
-                        }
-                        ResetMode::Dm => {
-                            sess.reset_debug_module()?;
-
-                            will_detach = false; // detach will resume the MCU
-                        }
-                    }
-                    sleep(Duration::from_millis(500));
-                    if enable_sdi_print {
-                        sess.set_sdi_print_enabled(true)?;
-                        will_detach = false;
-                        log::info!("Now connect to the WCH-Link serial port to read SDI print");
-                    }
-                    if watch_serial {
-                        wlink::probe::watch_serial()?;
-                    } else {
-                        sleep(Duration::from_millis(300));
-                    }
-                }
-                Commands::Status {} => {
-                    sess.dump_info()?;
-                    sess.dump_core_csrs()?;
-                    sess.dump_dmi()?;
-                }
-                Commands::SdiPrint(v) => match v {
-                    // By enabling SDI print and modifying the _write function called by printf in the mcu code,
-                    // the WCH-Link can be used to read data from the debug interface of the mcu
-                    // and print it to the serial port of the WCH-Link instead of using its UART peripheral.
-                    // An example can be found here:
-                    // https://github.com/openwch/ch32v003/tree/main/EVT/EXAM/SDI_Printf/SDI_Printf
-                    SdiPrint::Enable => {
-                        log::info!("Enabling SDI print");
-                        sess.set_sdi_print_enabled(true)?;
-                        will_detach = false;
-                        log::info!("Now you can connect to the WCH-Link serial port");
-                    }
-                    SdiPrint::Disable => {
-                        log::info!("Disabling SDI print");
-                        sess.set_sdi_print_enabled(false)?;
-                    }
-                },
-                _ => unreachable!("unimplemented command"),
             }
-            if will_detach {
-                sess.detach_chip()?;
+            dispatch_result?;
+        }
+    }
+
+    Ok(())
+}
+
+fn run_command(sess: &mut ProbeSession, command: Commands, will_detach: &mut bool) -> Result<()> {
+    match command {
+        Commands::Dev {} => {
+            // dev only
+        }
+        Commands::Dump {
+            address,
+            length,
+            filename,
+        } => {
+            log::info!(
+                "Read memory from 0x{:08x} to 0x{:08x}",
+                address,
+                address + length
+            );
+
+            let out = sess.read_memory(address, length)?;
+
+            if let Some(fname) = filename {
+                std::fs::write(&fname, &out)?;
+                log::info!("{} bytes written to file {}", length, &fname);
+            } else {
+                println!(
+                    "{}",
+                    nu_pretty_hex::config_hex(
+                        &out,
+                        nu_pretty_hex::HexConfig {
+                            title: true,
+                            ascii: true,
+                            address_offset: address as _,
+                            ..Default::default()
+                        },
+                    )
+                );
             }
         }
+        Commands::Regs {} => {
+            log::info!("Dump GPRs");
+            sess.dump_regs()?;
+            sess.dump_pmp_csrs()?;
+        }
+        Commands::WriteReg { reg, value } => {
+            let regno = reg as u16;
+            log::info!("Set reg 0x{:04x} to 0x{:08x}", regno, value);
+            sess.write_reg(regno, value)?;
+        }
+        Commands::WriteMem { address, value } => {
+            log::info!("Write memory 0x{:08x} to 0x{:08x}", value, address);
+            sess.write_mem32(address, value)?;
+        }
+        Commands::Halt {} => {
+            log::info!("Halt MCU");
+            sess.reset_debug_module()?;
+            sess.ensure_mcu_halt()?;
+
+            *will_detach = false; // detach will resume the MCU
+
+            let dmstatus: regs::Dmstatus = sess.probe.read_dmi_reg()?;
+            log::info!("{dmstatus:#x?}");
+        }
+        Commands::Resume {} => {
+            log::info!("Resume MCU");
+            sess.ensure_mcu_resume()?;
+
+            let dmstatus: regs::Dmstatus = sess.probe.read_dmi_reg()?;
+            log::info!("{dmstatus:#?}");
+        }
+        Commands::Erase { method } => {
+            log::info!("Erase Flash...");
+            match method {
+                EraseMode::Default => {
+                    sess.erase_flash()?;
+                }
+                _ => unreachable!(),
+            }
+            log::info!("Erase done");
+        }
+        Commands::Flash {
+            address,
+            erase,
+            no_run,
+            path,
+            enable_sdi_print,
+            watch_serial,
+        } => {
+            sess.dump_info()?;
+
+            if erase {
+                log::info!("Erase Flash");
+                sess.erase_flash()?;
+            }
+
+            let firmware = read_firmware_from_file(path)?;
+
+            match firmware {
+                Firmware::Binary(data) => {
+                    let start_address =
+                        address.unwrap_or_else(|| sess.chip_family.code_flash_start());
+                    log::info!("Flashing {} bytes to 0x{:08x}", data.len(), start_address);
+                    sess.write_flash(&data, start_address)?;
+                }
+                Firmware::Sections(sections) => {
+                    // Flash section by section
+                    if address.is_some() {
+                        log::warn!("--address is ignored when flashing ELF or ihex");
+                    }
+                    for section in sections {
+                        let start_address = sess.chip_family.fix_code_flash_start(section.address);
+                        log::info!(
+                            "Flashing {} bytes to 0x{:08x}",
+                            section.data.len(),
+                            start_address
+                        );
+                        sess.write_flash(&section.data, start_address)?;
+                    }
+                }
+            }
+
+            log::info!("Flash done");
+
+            sleep(Duration::from_millis(500));
+
+            if !no_run {
+                log::info!("Now reset...");
+                sess.soft_reset()?;
+                if enable_sdi_print {
+                    sess.set_sdi_print_enabled(true)?;
+
+                    *will_detach = false;
+                    log::info!("Now connect to the WCH-Link serial port to read SDI print");
+                }
+                if watch_serial {
+                    wlink::probe::watch_serial()?;
+                } else {
+                    sleep(Duration::from_millis(500));
+                }
+            }
+        }
+        Commands::Unprotect {} => {
+            log::info!("Unprotect Flash");
+            sess.unprotect_flash()?;
+        }
+        Commands::Protect {} => {
+            log::info!("Protect Flash");
+            sess.protect_flash()?;
+        }
+        Commands::Reset {
+            mode,
+            enable_sdi_print,
+            watch_serial,
+        } => {
+            log::info!("Reset {:?}", mode);
+            match mode {
+                ResetMode::Quit => {
+                    sess.probe.send_command(commands::Reset::Soft)?;
+                }
+                ResetMode::Run => {
+                    sess.ensure_mcu_resume()?;
+                }
+                ResetMode::Halt => {
+                    sess.ensure_mcu_halt()?;
+
+                    *will_detach = false; // detach will resume the MCU
+                }
+                ResetMode::Dm => {
+                    sess.reset_debug_module()?;
+
+                    *will_detach = false; // detach will resume the MCU
+                }
+            }
+            sleep(Duration::from_millis(500));
+            if enable_sdi_print {
+                sess.set_sdi_print_enabled(true)?;
+                *will_detach = false;
+                log::info!("Now connect to the WCH-Link serial port to read SDI print");
+            }
+            if watch_serial {
+                wlink::probe::watch_serial()?;
+            } else {
+                sleep(Duration::from_millis(300));
+            }
+        }
+        Commands::Status {} => {
+            sess.dump_info()?;
+            sess.dump_core_csrs()?;
+            sess.dump_dmi()?;
+        }
+        Commands::SdiPrint(v) => match v {
+            // By enabling SDI print and modifying the _write function called by printf in the mcu code,
+            // the WCH-Link can be used to read data from the debug interface of the mcu
+            // and print it to the serial port of the WCH-Link instead of using its UART peripheral.
+            // An example can be found here:
+            // https://github.com/openwch/ch32v003/tree/main/EVT/EXAM/SDI_Printf/SDI_Printf
+            SdiPrint::Enable => {
+                log::info!("Enabling SDI print");
+                sess.set_sdi_print_enabled(true)?;
+                *will_detach = false;
+                log::info!("Now you can connect to the WCH-Link serial port");
+            }
+            SdiPrint::Disable => {
+                log::info!("Disabling SDI print");
+                sess.set_sdi_print_enabled(false)?;
+            }
+        },
+        _ => unreachable!("unimplemented command"),
     }
 
     Ok(())
