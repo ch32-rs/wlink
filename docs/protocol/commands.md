@@ -21,7 +21,7 @@ and are expanded in [Control Subcommands](control-subcommands.md).
 | `0x0d` | Control | subcommand + args | varies | implemented — see [Control Subcommands](control-subcommands.md) |
 | `0x0e` | `DisableDebug` | 1 byte `0x01` | `()` | implemented |
 | `0x0f` | Get device mode | 1 byte | unknown | `unverified` |
-| `0x11` | `GetChipInfo` (ESIG) | 1 byte: `0x09` / `0x06` | 20 raw bytes | implemented |
+| `0x11` | `GetChipInfo` (ESIG) | 1 byte: the `riscvchip` family code | 20 raw bytes | implemented |
 | `0xfe` | Disable encryption | 1 byte | unknown | `unverified` |
 | `0xff` | Mode switch | 1 byte `0x41` | — | implemented (RV → DAP) |
 
@@ -148,10 +148,11 @@ Source: `DisableDebug`.
 
 ## `0x11` — GetChipInfo / ESignature
 
-| PAYLOAD[0] | Rust variant | Notes |
-| --- | --- | --- |
-| `0x09` | `GetChipInfo::V1` | Used with firmware older than v2.9 |
-| `0x06` | `GetChipInfo::V2` | Introduced in firmware v2.9 |
+Payload: 1 byte — the chip's family code, the same `riscvchip` value returned
+by AttachChip and passed to `SetSpeed` (e.g. `81 11 01 01` for CH32V103,
+`81 11 01 09` for CH32V003, `81 11 01 06` for CH32V30X). The full
+byte-to-family table is in
+[Constants and Chip Families](constants.md#riscvchip--chip-family-codes).
 
 This command **does not use the standard response frame** — see
 [Chip Info and ESIG](chip-info.md) for the raw 20-byte layout. Source:
