@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-fcf36e8e.js";
+            window.path_to_searchindex_js = "../searchindex-8b5ffb99.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-ecefeea2.js"></script>
@@ -210,8 +210,8 @@ firmware misdetects it as CH32V20X and wlink warns.</p>
 <h2 id="status--chip-info"><a class="header" href="#status--chip-info">Status / chip info</a></h2>
 <p><code>ProbeSession::dump_info</code>:</p>
 <ol>
-<li><code>0x11 / 0x06 GetChipInfo::V2</code> when <code>version_code &gt;= 29</code>, else
-<code>0x11 / 0x09 GetChipInfo::V1</code> — see <a href="chip-info.html">Chip Info</a>.</li>
+<li><code>0x11</code> GetChipInfo with the detected <code>riscvchip</code> family byte — see
+<a href="chip-info.html">Chip Info</a>.</li>
 <li><code>0x06 / 0x01 CheckReadProtect</code> → report whether flash is read-protected.</li>
 <li>If the family supports it, <code>0x0d / 0x04 GetChipRomRamSplit</code> → SRAM/CODE split mode.</li>
 </ol>

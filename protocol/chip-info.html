@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-fcf36e8e.js";
+            window.path_to_searchindex_js = "../searchindex-8b5ffb99.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-ecefeea2.js"></script>
@@ -213,17 +213,16 @@ given, the returned family must match or wlink raises <code>ChipMismatch</code>.
 (<code>chip_id_to_chip_name</code>); the per-family tables in the <em>Chip Notes</em> section of
 this site list the known part numbers.</p>
 <h2 id="0x11--getchipinfo--esignature"><a class="header" href="#0x11--getchipinfo--esignature"><code>0x11</code> — GetChipInfo / ESignature</a></h2>
-<div class="table-wrapper">
-<table>
-<thead>
-<tr><th>PAYLOAD[0]</th><th>Variant</th><th>When used</th></tr>
-</thead>
-<tbody>
-<tr><td><code>0x09</code></td><td><code>GetChipInfo::V1</code></td><td>Firmware older than v2.9 (<code>version_code &lt; 29</code>)</td></tr>
-<tr><td><code>0x06</code></td><td><code>GetChipInfo::V2</code></td><td>Firmware v2.9 and newer</td></tr>
-</tbody>
-</table>
-</div>
+<p>PAYLOAD[0] is the chip’s family byte — the same <code>riscvchip</code> code that
+<code>0x0d / 0x02</code> AttachChip returns and <code>SetSpeed</code> takes. WCH-LinkUtility builds
+<code>81 11 01 &lt;family&gt;</code> for every chip, passing the code straight from its
+<code>SetChipType</code> call (confirmed in <code>McuCompilerDll.dll!McuCompiler_GetChipInfo</code>
+and its callers in <code>WCH-LinkUtility.exe</code>). There is no firmware-version
+selection: the byte selects the family to read the ESIG block from.</p>
+<p>For example, CH32V103 is queried with <code>81 11 01 01</code>, CH32V003 with
+<code>81 11 01 09</code>, CH32V30X with <code>81 11 01 06</code>, CH32X035 with <code>81 11 01 0d</code>.</p>
+<p>The byte-to-family mapping is the full <code>riscvchip</code> table in
+<a href="constants.html#riscvchip--chip-family-codes">Constants and Chip Families</a>.</p>
 <blockquote>
 <p><strong>This command does not follow the standard <code>82 CMD LEN PAYLOAD</code> response
 format.</strong> <code>ESignature</code> overrides <code>Response::from_raw</code> and reads a raw
@@ -272,9 +271,9 @@ UID:    cd-ab-b4-ae-45-bc-c6-16
 <code>0x46700000</code>.</p>
 <h2 id="chip-family-codes"><a class="header" href="#chip-family-codes">Chip family codes</a></h2>
 <p>The one-byte <code>riscvchip</code> code is required by <code>SetSpeed</code> (<code>0x0c</code>), by the
-special erase subcommands (<code>0x0d / 0x08</code>, <code>0x0d / 0x0f</code>) and by several
-per-family behaviours. The complete 28-entry table is in
-<a href="constants.html">Constants and Chip Families</a>.</p>
+<code>0x11</code> GetChipInfo request, by the special erase subcommands (<code>0x0d / 0x08</code>,
+<code>0x0d / 0x0f</code>) and by several per-family behaviours. The complete table is in
+<a href="constants.html#riscvchip--chip-family-codes">Constants and Chip Families</a>.</p>
 
                     </main>
 

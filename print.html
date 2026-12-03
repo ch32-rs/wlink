@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-fcf36e8e.js";
+            window.path_to_searchindex_js = "searchindex-8b5ffb99.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-ecefeea2.js"></script>
@@ -607,7 +607,7 @@ and are expanded in <a href="#control-subcommands-0x0d">Control Subcommands</a>.
 <tr><td><code>0x0d</code></td><td>Control</td><td>subcommand + args</td><td>varies</td><td>implemented — see <a href="#control-subcommands-0x0d">Control Subcommands</a></td></tr>
 <tr><td><code>0x0e</code></td><td><code>DisableDebug</code></td><td>1 byte <code>0x01</code></td><td><code>()</code></td><td>implemented</td></tr>
 <tr><td><code>0x0f</code></td><td>Get device mode</td><td>1 byte</td><td>unknown</td><td><code>unverified</code></td></tr>
-<tr><td><code>0x11</code></td><td><code>GetChipInfo</code> (ESIG)</td><td>1 byte: <code>0x09</code> / <code>0x06</code></td><td>20 raw bytes</td><td>implemented</td></tr>
+<tr><td><code>0x11</code></td><td><code>GetChipInfo</code> (ESIG)</td><td>1 byte: the <code>riscvchip</code> family code</td><td>20 raw bytes</td><td>implemented</td></tr>
 <tr><td><code>0xfe</code></td><td>Disable encryption</td><td>1 byte</td><td>unknown</td><td><code>unverified</code></td></tr>
 <tr><td><code>0xff</code></td><td>Mode switch</td><td>1 byte <code>0x41</code></td><td>—</td><td>implemented (RV → DAP)</td></tr>
 </tbody>
@@ -744,17 +744,11 @@ split, <code>0x08</code> erase by RST pin, <code>0x09</code>–<code>0x0c</code>
 (older notes mention families 2 and 3). Frame: <code>81 0e 01 01</code>.</p>
 <p>Source: <code>DisableDebug</code>.</p>
 <h2 id="0x11--getchipinfo--esignature"><a class="header" href="#0x11--getchipinfo--esignature"><code>0x11</code> — GetChipInfo / ESignature</a></h2>
-<div class="table-wrapper">
-<table>
-<thead>
-<tr><th>PAYLOAD[0]</th><th>Rust variant</th><th>Notes</th></tr>
-</thead>
-<tbody>
-<tr><td><code>0x09</code></td><td><code>GetChipInfo::V1</code></td><td>Used with firmware older than v2.9</td></tr>
-<tr><td><code>0x06</code></td><td><code>GetChipInfo::V2</code></td><td>Introduced in firmware v2.9</td></tr>
-</tbody>
-</table>
-</div>
+<p>Payload: 1 byte — the chip’s family code, the same <code>riscvchip</code> value returned
+by AttachChip and passed to <code>SetSpeed</code> (e.g. <code>81 11 01 01</code> for CH32V103,
+<code>81 11 01 09</code> for CH32V003, <code>81 11 01 06</code> for CH32V30X). The full
+byte-to-family table is in
+<a href="#riscvchip--chip-family-codes">Constants and Chip Families</a>.</p>
 <p>This command <strong>does not use the standard response frame</strong> — see
 <a href="#chip-info-and-esig">Chip Info and ESIG</a> for the raw 20-byte layout. Source:
 <code>GetChipInfo</code>, <code>ESignature</code>.</p>
@@ -879,14 +873,13 @@ packed value as two nibbles, so an “impossible” minor carries into the major
 </tbody>
 </table>
 </div>
-<h3 id="minimum-firmware-versions-used-by-wlink"><a class="header" href="#minimum-firmware-versions-used-by-wlink">Minimum firmware versions used by wlink</a></h3>
+<h3 id="minimum-firmware-version-used-by-wlink"><a class="header" href="#minimum-firmware-version-used-by-wlink">Minimum firmware version used by wlink</a></h3>
 <div class="table-wrapper">
 <table>
 <thead>
 <tr><th>Constant</th><th>Value</th><th>Purpose</th></tr>
 </thead>
 <tbody>
-<tr><td><code>MIN_FW_VERSION_CHIP_INFO_V2</code></td><td>29 (<code>v2.9</code>)</td><td>Use <code>GetChipInfo::V2</code> (<code>0x11 / 0x06</code>) instead of V1</td></tr>
 <tr><td><code>MIN_FW_VERSION_CH32V205</code></td><td>42 (<code>v3.6</code>, sometimes written <code>2.22</code>)</td><td>First firmware that reports the new-generation CH32V205 family (<code>0xce</code>) correctly</td></tr>
 </tbody>
 </table>
@@ -973,17 +966,16 @@ given, the returned family must match or wlink raises <code>ChipMismatch</code>.
 (<code>chip_id_to_chip_name</code>); the per-family tables in the <em>Chip Notes</em> section of
 this site list the known part numbers.</p>
 <h2 id="0x11--getchipinfo--esignature-1"><a class="header" href="#0x11--getchipinfo--esignature-1"><code>0x11</code> — GetChipInfo / ESignature</a></h2>
-<div class="table-wrapper">
-<table>
-<thead>
-<tr><th>PAYLOAD[0]</th><th>Variant</th><th>When used</th></tr>
-</thead>
-<tbody>
-<tr><td><code>0x09</code></td><td><code>GetChipInfo::V1</code></td><td>Firmware older than v2.9 (<code>version_code &lt; 29</code>)</td></tr>
-<tr><td><code>0x06</code></td><td><code>GetChipInfo::V2</code></td><td>Firmware v2.9 and newer</td></tr>
-</tbody>
-</table>
-</div>
+<p>PAYLOAD[0] is the chip’s family byte — the same <code>riscvchip</code> code that
+<code>0x0d / 0x02</code> AttachChip returns and <code>SetSpeed</code> takes. WCH-LinkUtility builds
+<code>81 11 01 &lt;family&gt;</code> for every chip, passing the code straight from its
+<code>SetChipType</code> call (confirmed in <code>McuCompilerDll.dll!McuCompiler_GetChipInfo</code>
+and its callers in <code>WCH-LinkUtility.exe</code>). There is no firmware-version
+selection: the byte selects the family to read the ESIG block from.</p>
+<p>For example, CH32V103 is queried with <code>81 11 01 01</code>, CH32V003 with
+<code>81 11 01 09</code>, CH32V30X with <code>81 11 01 06</code>, CH32X035 with <code>81 11 01 0d</code>.</p>
+<p>The byte-to-family mapping is the full <code>riscvchip</code> table in
+<a href="#riscvchip--chip-family-codes">Constants and Chip Families</a>.</p>
 <blockquote>
 <p><strong>This command does not follow the standard <code>82 CMD LEN PAYLOAD</code> response
 format.</strong> <code>ESignature</code> overrides <code>Response::from_raw</code> and reads a raw
@@ -1032,9 +1024,9 @@ UID:    cd-ab-b4-ae-45-bc-c6-16
 <code>0x46700000</code>.</p>
 <h2 id="chip-family-codes"><a class="header" href="#chip-family-codes">Chip family codes</a></h2>
 <p>The one-byte <code>riscvchip</code> code is required by <code>SetSpeed</code> (<code>0x0c</code>), by the
-special erase subcommands (<code>0x0d / 0x08</code>, <code>0x0d / 0x0f</code>) and by several
-per-family behaviours. The complete 28-entry table is in
-<a href="#constants-and-chip-families">Constants and Chip Families</a>.</p>
+<code>0x11</code> GetChipInfo request, by the special erase subcommands (<code>0x0d / 0x08</code>,
+<code>0x0d / 0x0f</code>) and by several per-family behaviours. The complete table is in
+<a href="#riscvchip--chip-family-codes">Constants and Chip Families</a>.</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="operation-flows"><a class="header" href="#operation-flows">Operation Flows</a></h1>
 <p>This page describes the order in which wlink issues commands. Implementations
@@ -1066,8 +1058,8 @@ firmware misdetects it as CH32V20X and wlink warns.</p>
 <h2 id="status--chip-info"><a class="header" href="#status--chip-info">Status / chip info</a></h2>
 <p><code>ProbeSession::dump_info</code>:</p>
 <ol>
-<li><code>0x11 / 0x06 GetChipInfo::V2</code> when <code>version_code &gt;= 29</code>, else
-<code>0x11 / 0x09 GetChipInfo::V1</code> — see <a href="#chip-info-and-esig">Chip Info</a>.</li>
+<li><code>0x11</code> GetChipInfo with the detected <code>riscvchip</code> family byte — see
+<a href="#chip-info-and-esig">Chip Info</a>.</li>
 <li><code>0x06 / 0x01 CheckReadProtect</code> → report whether flash is read-protected.</li>
 <li>If the family supports it, <code>0x0d / 0x04 GetChipRomRamSplit</code> → SRAM/CODE split mode.</li>
 </ol>
@@ -1268,7 +1260,8 @@ debug manual and other implementations.</p>
 <p>Source: <code>RiscvChip</code> in
 <a href="https://github.com/ch32-rs/wlink/blob/main/src/lib.rs"><code>src/lib.rs</code></a>. The
 one-byte value is returned by <code>AttachChip</code> and is passed to <code>SetSpeed</code> and to
-the special-erase subcommands.</p>
+the special-erase subcommands. <code>0x11</code> GetChipInfo takes it as PAYLOAD[0] too —
+see <a href="#chip-info-and-esig">Chip Info and ESIG</a>.</p>
 <div class="table-wrapper">
 <table>
 <thead>
@@ -1422,8 +1415,10 @@ not as a “begin verify” <code>0x02</code> subcommand as the old document cla
 <li><code>81 0D 01 0F</code> (<code>ClearCodeFlashB</code>) has <code>LEN = 1</code> while two payload bytes
 follow — see the discussion of the analogous <code>0x0f</code> length quirk in
 <a href="#control-subcommands-0x0d">Control Subcommands</a>.</li>
-<li><code>81 11 01 0D</code> is a <code>0x11</code> variant not used by wlink, which only sends <code>0x09</code>
-(V1) and <code>0x06</code> (V2).</li>
+<li><code>81 11 01 0D</code> is not a separate <code>0x11</code> variant: <code>0x0d</code> is the CH32X035
+family code, and the request byte is the <code>riscvchip</code> family code. Old
+captures only show <code>0x09</code> and <code>0x06</code> because those sessions talked to a
+CH32V003 and a CH32V30X.</li>
 <li><code>81 0D 02 EE 00/02/03</code> suggests additional SDI line modes; wlink only uses
 <code>ee 00</code> / <code>ee 01</code>.</li>
 </ul>

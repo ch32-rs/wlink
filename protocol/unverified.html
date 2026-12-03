@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-fcf36e8e.js";
+            window.path_to_searchindex_js = "../searchindex-8b5ffb99.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-ecefeea2.js"></script>
@@ -212,8 +212,10 @@ not as a “begin verify” <code>0x02</code> subcommand as the old document cla
 <li><code>81 0D 01 0F</code> (<code>ClearCodeFlashB</code>) has <code>LEN = 1</code> while two payload bytes
 follow — see the discussion of the analogous <code>0x0f</code> length quirk in
 <a href="control-subcommands.html">Control Subcommands</a>.</li>
-<li><code>81 11 01 0D</code> is a <code>0x11</code> variant not used by wlink, which only sends <code>0x09</code>
-(V1) and <code>0x06</code> (V2).</li>
+<li><code>81 11 01 0D</code> is not a separate <code>0x11</code> variant: <code>0x0d</code> is the CH32X035
+family code, and the request byte is the <code>riscvchip</code> family code. Old
+captures only show <code>0x09</code> and <code>0x06</code> because those sessions talked to a
+CH32V003 and a CH32V30X.</li>
 <li><code>81 0D 02 EE 00/02/03</code> suggests additional SDI line modes; wlink only uses
 <code>ee 00</code> / <code>ee 01</code>.</li>
 </ul>

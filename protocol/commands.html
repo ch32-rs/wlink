@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-fcf36e8e.js";
+            window.path_to_searchindex_js = "../searchindex-8b5ffb99.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-ecefeea2.js"></script>
@@ -204,7 +204,7 @@ and are expanded in <a href="control-subcommands.html">Control Subcommands</a>.<
 <tr><td><code>0x0d</code></td><td>Control</td><td>subcommand + args</td><td>varies</td><td>implemented — see <a href="control-subcommands.html">Control Subcommands</a></td></tr>
 <tr><td><code>0x0e</code></td><td><code>DisableDebug</code></td><td>1 byte <code>0x01</code></td><td><code>()</code></td><td>implemented</td></tr>
 <tr><td><code>0x0f</code></td><td>Get device mode</td><td>1 byte</td><td>unknown</td><td><code>unverified</code></td></tr>
-<tr><td><code>0x11</code></td><td><code>GetChipInfo</code> (ESIG)</td><td>1 byte: <code>0x09</code> / <code>0x06</code></td><td>20 raw bytes</td><td>implemented</td></tr>
+<tr><td><code>0x11</code></td><td><code>GetChipInfo</code> (ESIG)</td><td>1 byte: the <code>riscvchip</code> family code</td><td>20 raw bytes</td><td>implemented</td></tr>
 <tr><td><code>0xfe</code></td><td>Disable encryption</td><td>1 byte</td><td>unknown</td><td><code>unverified</code></td></tr>
 <tr><td><code>0xff</code></td><td>Mode switch</td><td>1 byte <code>0x41</code></td><td>—</td><td>implemented (RV → DAP)</td></tr>
 </tbody>
@@ -341,17 +341,11 @@ split, <code>0x08</code> erase by RST pin, <code>0x09</code>–<code>0x0c</code>
 (older notes mention families 2 and 3). Frame: <code>81 0e 01 01</code>.</p>
 <p>Source: <code>DisableDebug</code>.</p>
 <h2 id="0x11--getchipinfo--esignature"><a class="header" href="#0x11--getchipinfo--esignature"><code>0x11</code> — GetChipInfo / ESignature</a></h2>
-<div class="table-wrapper">
-<table>
-<thead>
-<tr><th>PAYLOAD[0]</th><th>Rust variant</th><th>Notes</th></tr>
-</thead>
-<tbody>
-<tr><td><code>0x09</code></td><td><code>GetChipInfo::V1</code></td><td>Used with firmware older than v2.9</td></tr>
-<tr><td><code>0x06</code></td><td><code>GetChipInfo::V2</code></td><td>Introduced in firmware v2.9</td></tr>
-</tbody>
-</table>
-</div>
+<p>Payload: 1 byte — the chip’s family code, the same <code>riscvchip</code> value returned
+by AttachChip and passed to <code>SetSpeed</code> (e.g. <code>81 11 01 01</code> for CH32V103,
+<code>81 11 01 09</code> for CH32V003, <code>81 11 01 06</code> for CH32V30X). The full
+byte-to-family table is in
+<a href="constants.html#riscvchip--chip-family-codes">Constants and Chip Families</a>.</p>
 <p>This command <strong>does not use the standard response frame</strong> — see
 <a href="chip-info.html">Chip Info and ESIG</a> for the raw 20-byte layout. Source:
 <code>GetChipInfo</code>, <code>ESignature</code>.</p>

@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-fcf36e8e.js";
+            window.path_to_searchindex_js = "../searchindex-8b5ffb99.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-ecefeea2.js"></script>
@@ -185,7 +185,8 @@
 <p>Source: <code>RiscvChip</code> in
 <a href="https://github.com/ch32-rs/wlink/blob/main/src/lib.rs"><code>src/lib.rs</code></a>. The
 one-byte value is returned by <code>AttachChip</code> and is passed to <code>SetSpeed</code> and to
-the special-erase subcommands.</p>
+the special-erase subcommands. <code>0x11</code> GetChipInfo takes it as PAYLOAD[0] too —
+see <a href="chip-info.html">Chip Info and ESIG</a>.</p>
 <div class="table-wrapper">
 <table>
 <thead>
