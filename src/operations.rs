@@ -80,37 +80,51 @@ impl ProbeSession {
             );
         }
 
-        if let Some(expected_chip) = expected_chip {
-            if chip_info.chip_family != expected_chip {
-                log::error!(
-                    "Attached chip type ({:?}) does not match expected chip type ({:?})",
-                    chip_info.chip_family,
-                    expected_chip
-                );
-                return Err(Error::ChipMismatch(expected_chip, chip_info.chip_family));
+        // Errors raised after a successful AttachChip leave the probe with an
+        // open session; detach before propagating, or the next attach may be
+        // refused with error 0x55.
+        if let Err(e) = Self::finish_attach(&mut probe, chip_info.chip_family, expected_chip, speed)
+        {
+            log::trace!("Detach chip");
+            if let Err(detach_err) = probe.send_command(commands::control::OptEnd) {
+                log::warn!("Detach also failed: {detach_err}");
             }
+            return Err(e);
         }
-        // set speed again
-        if expected_chip.is_none() {
-            probe.send_command(commands::SetSpeed {
-                riscvchip: chip_info.chip_family as u8,
-                speed,
-            })?;
-        }
-
-        chip_info.chip_family.do_post_init(&mut probe)?;
-
-        //let ret = self.send_command(control::CheckQE)?;
-        //log::info!("Check QE: {:?}", ret);
-        // riscvchip = 7 => 2
-        //let flash_addr = chip_info.chip_family.code_flash_start();
-        //let page_size = chip_info.chip_family.data_packet_size();
 
         Ok(ProbeSession {
             probe,
             chip_family: chip_info.chip_family,
             speed,
         })
+    }
+
+    fn finish_attach(
+        probe: &mut WchLink,
+        chip_family: RiscvChip,
+        expected_chip: Option<RiscvChip>,
+        speed: Speed,
+    ) -> Result<()> {
+        if let Some(expected_chip) = expected_chip
+            && chip_family != expected_chip
+        {
+            log::error!(
+                "Attached chip type ({:?}) does not match expected chip type ({:?})",
+                chip_family,
+                expected_chip
+            );
+            return Err(Error::ChipMismatch(expected_chip, chip_family));
+        }
+
+        // set speed again
+        if expected_chip.is_none() {
+            probe.send_command(commands::SetSpeed {
+                riscvchip: chip_family as u8,
+                speed,
+            })?;
+        }
+
+        chip_family.do_post_init(probe)
     }
 
     pub fn detach_chip(&mut self) -> Result<()> {
