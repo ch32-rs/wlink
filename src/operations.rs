@@ -129,13 +129,9 @@ impl ProbeSession {
     // NOTE: this halts the MCU
     pub fn dump_info(&mut self) -> Result<()> {
         if self.chip_family.support_query_info() {
-            let mut esig = if self.probe.info.version_code()
-                >= commands::control::MIN_FW_VERSION_CHIP_INFO_V2
-            {
-                self.probe.send_command(commands::GetChipInfo::V2)?
-            } else {
-                self.probe.send_command(commands::GetChipInfo::V1)?
-            };
+            let mut esig = self.probe.send_command(commands::GetChipInfo {
+                family_byte: self.chip_family as u8,
+            })?;
             if esig.fill_unprogrammed_flash_size(self.chip_family.fixed_flash_size_kb()) {
                 log::debug!(
                     "ESIG flash size is unprogrammed, using the {:?} family flash size",
@@ -445,16 +441,12 @@ impl ProbeSession {
         let chip_family = self.chip.as_ref().unwrap().chip_family;
 
         if chip_family.support_query_info() {
-            let chip_id = if probe_info.version_code() >= commands::control::MIN_FW_VERSION_CHIP_INFO_V2
-            {
-                self.send_command(commands::GetChipInfo::V2)?
-            } else {
-                self.send_command(commands::GetChipInfo::V1)?
-            };
+            let chip_id =
+                self.send_command(commands::GetChipInfo { family_byte: chip_family as u8 })?;
             log::info!("Chip UID: {chip_id}");
 
             let flash_protected = self.send_command(commands::ConfigChip::CheckReadProtect)?;
-            let protected = flash_protected == commands::ConfigChip::FLAG_PROTECTED;
+            let protected = flash_protected == commands::ConfigChip::FLAG_READ_PROTECTED;
             log::info!("Flash protected: {}", protected);
             if protected {
                 log::warn!("Flash is protected, debug access is not available");

@@ -35,8 +35,10 @@ Observations:
 - `81 0D 01 0F` (`ClearCodeFlashB`) has `LEN = 1` while two payload bytes
   follow — see the discussion of the analogous `0x0f` length quirk in
   [Control Subcommands](control-subcommands.md).
-- `81 11 01 0D` is a `0x11` variant not used by wlink, which only sends `0x09`
-  (V1) and `0x06` (V2).
+- `81 11 01 0D` is not a separate `0x11` variant: `0x0d` is the CH32X035
+  family code, and the request byte is the `riscvchip` family code. Old
+  captures only show `0x09` and `0x06` because those sessions talked to a
+  CH32V003 and a CH32V30X.
 - `81 0D 02 EE 00/02/03` suggests additional SDI line modes; wlink only uses
   `ee 00` / `ee 01`.
 
