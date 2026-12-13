@@ -406,7 +406,7 @@ pub mod libusb {
                 .interface
                 .endpoint::<Bulk, In>(ep)
                 .map_err(|e| crate::Error::Custom(format!("Failed to get endpoint: {}", e)))?;
-            let mut reader = endpoint.reader(64);
+            let mut reader = endpoint.reader(64).with_read_timeout(self.timeout);
             let n = reader.read(buf)?;
             Ok(n)
         }

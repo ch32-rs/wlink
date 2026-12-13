@@ -81,8 +81,10 @@ probe firmware mass-erases the option-byte page, destroying USER/Data/WRPR.
  8  0x02 / 0x08 Program::End
 ```
 
-`data_packet_size` and `write_pack_size` are per-family; see
-`RiscvChip::data_packet_size` / `write_pack_size` in `src/lib.rs`.
+`ProbeInfo::flash_packet_size` selects the per-family packet size with a
+[512-byte override for LinkE v3.8 and later on CH32V205](usb-transport.md#endpoints).
+That combination checks all four acknowledgement bytes. The block size
+still comes from `RiscvChip::write_pack_size` in `src/lib.rs`.
 
 ## Memory read
 
@@ -91,7 +93,7 @@ probe firmware mass-erases the option-byte page, destroying USER/Data/WRPR.
 1. Round `length` up to a multiple of 4.
 2. `0x03 SetReadMemoryRegion(address, len)`.
 3. `0x02 / 0x0c Program::ReadMemory`.
-4. `0x82` data endpoint: read `len` bytes in 64-byte bulk chunks.
+4. `0x82` data endpoint: read `len` bytes in [bulk packets](usb-transport.md#endpoints).
 5. Reverse each 4-byte word to fix the probe's word order.
 
 A leading `A9 BD F9 F3` sequence indicates a read from an invalid location or
