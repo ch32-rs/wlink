@@ -77,8 +77,6 @@ impl ProbeInfo {
 /// i.e. v3.6 (older builds spell it `2.22`); both map to version code 42.
 pub const MIN_FW_VERSION_CH32V205: u16 = ProbeInfo::version_code_of(3, 6);
 
-/// `GetChipInfo::V2` was introduced in firmware v2.9, version code 29.
-pub const MIN_FW_VERSION_CHIP_INFO_V2: u16 = ProbeInfo::version_code_of(2, 9);
 impl Response for ProbeInfo {
     fn from_payload(bytes: &[u8]) -> Result<Self> {
         if bytes.len() < 3 {

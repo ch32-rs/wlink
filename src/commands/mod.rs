@@ -207,19 +207,20 @@ impl Command for ConfigChip {
     }
 }
 
-/// Get Chip UID, the UID is also available in the `wchisp` command.
-// ??? 0x11, 0x01, _ (riscvchip)
+/// Get Chip UID, also available in the `wchisp` command.
+///
+/// PAYLOAD[0] is the chip's family byte: the same `riscvchip` code that
+/// `AttachChip` returns and `SetSpeed` takes. WCH-LinkUtility sends
+/// `81 11 01 <family>` for every chip.
 #[derive(Copy, Clone, Eq, PartialEq, Ord, PartialOrd, Hash, Debug)]
-pub enum GetChipInfo {
-    V1 = 0x09,
-    // spot on WCH-LinkUtility v1.70
-    V2 = 0x06,
+pub struct GetChipInfo {
+    pub family_byte: u8,
 }
 impl Command for GetChipInfo {
     type Response = ESignature;
     const COMMAND_ID: u8 = 0x11;
     fn payload(&self) -> Vec<u8> {
-        vec![*self as u8]
+        vec![self.family_byte]
     }
 }
 
