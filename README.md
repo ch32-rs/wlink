@@ -130,11 +130,19 @@ yay -Syu wlink
 On Windows, wlink tries these backends in order and uses the first one that
 can open the probe:
 
-1. the legacy `WCHLinkDLL.dll` / CH375 driver — 32-bit builds only;
+1. the WCH CH375 driver DLL — `WCHLinkDLL.dll` / `CH375DLL.dll` on x86 and
+   `CH375DLL64.dll` on x64. This backend can open IAP-mode probes using the
+   installed WCH driver without rebinding the device to WinUSB;
 2. WCH's native driver (`WCHLinkDrv` / `WCHLinkW64.SYS`, installed by WCH's
    WCH-Link tooling) — 64-bit Windows (x64 and ARM64). The backend also
    compiles for x86, but WCH ships no 32-bit build of that driver;
 3. WinUSB via [Zadig](https://zadig.akeo.ie) (nusb/libusb) — all platforms.
+
+On x64, `CH375DLL64.dll` is not bundled with wlink. If the official WCH CH375
+driver is installed, place this DLL next to `wlink.exe` (or somewhere on
+`PATH`) to use that driver for IAP mode. The DLL is included in the [official
+WCH CH372/CH375 driver package](https://www.wch-ic.com/downloads/CH372DRV_ZIP.html).
+Without it, wlink falls back to the other backends.
 
 A probe is bound to one driver for I/O. nusb can still *enumerate* a probe
 bound to WCH's native driver (and report its USB serial number), but it cannot

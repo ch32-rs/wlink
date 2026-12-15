@@ -126,7 +126,10 @@ pub trait USBDeviceBackend: Debug {
 fn index_only_backend_count(vid: u16, pid: u16) -> Result<usize> {
     let mut count = 0;
 
-    #[cfg(all(target_os = "windows", target_arch = "x86"))]
+    #[cfg(all(
+        target_os = "windows",
+        any(target_arch = "x86", target_arch = "x86_64")
+    ))]
     {
         // CH375's DLL is optional; when it is missing it simply sees nothing.
         count = count.max(
@@ -165,7 +168,10 @@ fn open_plan(selector: &DeviceSelector) -> OpenPlan {
 }
 
 fn open_by_index(vid: u16, pid: u16, nth: usize) -> Result<Box<dyn USBDeviceBackend>> {
-    #[cfg(all(target_os = "windows", target_arch = "x86"))]
+    #[cfg(all(
+        target_os = "windows",
+        any(target_arch = "x86", target_arch = "x86_64")
+    ))]
     {
         if let Ok(device) = ch375_driver::CH375USBDevice::open_nth(vid, pid, nth) {
             return Ok(device);
@@ -212,8 +218,8 @@ fn serial_open_error(selector: &DeviceSelector, err: crate::Error) -> crate::Err
     crate::Error::Custom(format!(
         "cannot open WCH-Link by USB {selector}: {err}. Check `wlink list` for \
          the available probes. A serial selector requires a WinUSB/libusb driver \
-         (see https://zadig.akeo.ie); with WCH's native driver or the 32-bit \
-         CH375 driver, use `-d <INDEX>` instead."
+         (see https://zadig.akeo.ie); with WCH's native or CH375 driver, \
+         use `-d <INDEX>` instead."
     ))
 }
 
@@ -222,7 +228,10 @@ pub fn list_devices(vid: u16, pid: u16) -> Result<Vec<String>> {
     // one backend can enumerate the same physical probe (CH375/native/nusb),
     // so concatenating every list would print it twice and make `wlink list`
     // disagree with the ambiguous probe guard.
-    #[cfg(all(target_os = "windows", target_arch = "x86"))]
+    #[cfg(all(
+        target_os = "windows",
+        any(target_arch = "x86", target_arch = "x86_64")
+    ))]
     {
         // The CH375 DLL is optional. `open_by_index` simply skips that backend
         // when it cannot be loaded, so listing must not fail either.
@@ -487,7 +496,10 @@ pub mod libusb {
     }
 }
 
-#[cfg(all(target_os = "windows", target_arch = "x86"))]
+#[cfg(all(
+    target_os = "windows",
+    any(target_arch = "x86", target_arch = "x86_64")
+))]
 pub mod ch375_driver {
     use libloading::os::windows::*;
     use std::fmt;
@@ -501,40 +513,44 @@ pub mod ch375_driver {
         ch375_dll: Option<Library>,
     }
 
+    #[cfg(target_arch = "x86")]
+    const CH375_DLL_NAME: &str = "CH375DLL.dll";
+    #[cfg(target_arch = "x86_64")]
+    const CH375_DLL_NAME: &str = "CH375DLL64.dll";
+
     static CH375_DRIVERS: OnceLock<std::result::Result<CH375Libraries, String>> = OnceLock::new();
+
+    fn log_library_version(lib: &Library, name: &str) {
+        type GetVersion = unsafe extern "system" fn() -> u32;
+
+        if let (Ok(get_version), Ok(get_driver_version)) = (
+            unsafe { lib.get::<Symbol<GetVersion>>(b"CH375GetVersion") },
+            unsafe { lib.get::<Symbol<GetVersion>>(b"CH375GetDrvVersion") },
+        ) {
+            log::debug!(
+                "{name} version {}, driver version {}",
+                unsafe { get_version() },
+                unsafe { get_driver_version() }
+            );
+        }
+    }
 
     fn ensure_libraries_load() -> Result<&'static CH375Libraries> {
         let result = CH375_DRIVERS.get_or_init(|| {
             let wchlink_dll = unsafe { Library::new("WCHLinkDLL.dll") }.ok();
-            let ch375_dll = unsafe { Library::new("CH375DLL.dll") }.ok();
+            let ch375_dll = unsafe { Library::new(CH375_DLL_NAME) }.ok();
 
             if wchlink_dll.is_none() && ch375_dll.is_none() {
-                return Err("Neither WCHLinkDLL.dll nor CH375DLL.dll found".to_string());
+                return Err(format!("Neither WCHLinkDLL.dll nor {CH375_DLL_NAME} found"));
             }
 
             // Log version info for loaded libraries
             if let Some(ref lib) = wchlink_dll {
-                if let Ok(get_version) = unsafe { lib.get::<Symbol<unsafe extern "stdcall" fn() -> u32>>(b"CH375GetVersion") } {
-                    if let Ok(get_driver_version) = unsafe { lib.get::<Symbol<unsafe extern "stdcall" fn() -> u32>>(b"CH375GetDrvVersion") } {
-                        log::debug!(
-                            "WCHLinkDLL.dll version {}, driver version {}",
-                            unsafe { get_version() },
-                            unsafe { get_driver_version() }
-                        );
-                    }
-                }
+                log_library_version(lib, "WCHLinkDLL.dll");
             }
 
             if let Some(ref lib) = ch375_dll {
-                if let Ok(get_version) = unsafe { lib.get::<Symbol<unsafe extern "stdcall" fn() -> u32>>(b"CH375GetVersion") } {
-                    if let Ok(get_driver_version) = unsafe { lib.get::<Symbol<unsafe extern "stdcall" fn() -> u32>>(b"CH375GetDrvVersion") } {
-                        log::debug!(
-                            "CH375DLL.dll version {}, driver version {}",
-                            unsafe { get_version() },
-                            unsafe { get_driver_version() }
-                        );
-                    }
-                }
+                log_library_version(lib, CH375_DLL_NAME);
             }
 
             Ok(CH375Libraries {
@@ -552,15 +568,19 @@ pub mod ch375_driver {
     fn get_library_for_device(vid: u16, pid: u16) -> Result<&'static Library> {
         let libs = ensure_libraries_load()?;
 
-        // For IAP mode devices, prefer CH375DLL.dll if available
+        // For IAP mode devices, prefer the architecture-matched CH375 DLL.
         if vid == crate::probe::VENDOR_ID_IAP && pid == crate::probe::PRODUCT_ID_IAP {
             if let Some(ref lib) = libs.ch375_dll {
                 return Ok(lib);
             }
         }
 
-        // For normal mode devices, prefer WCHLinkDLL.dll if available
+        // Keep the legacy normal-mode preference, but allow CH375 to serve as
+        // a fallback on systems where only its DLL is installed.
         if let Some(ref lib) = libs.wchlink_dll {
+            return Ok(lib);
+        }
+        if let Some(ref lib) = libs.ch375_dll {
             return Ok(lib);
         }
 
@@ -591,12 +611,12 @@ pub mod ch375_driver {
         let lib = get_library_for_device(vid, pid)?;
         let mut ret: Vec<String> = vec![];
 
-        let open_device: Symbol<unsafe extern "stdcall" fn(u32) -> u32> =
+        let open_device: Symbol<unsafe extern "system" fn(u32) -> u32> =
             unsafe { lib.get(b"CH375OpenDevice").unwrap() };
-        let close_device: Symbol<unsafe extern "stdcall" fn(u32)> =
+        let close_device: Symbol<unsafe extern "system" fn(u32)> =
             unsafe { lib.get(b"CH375CloseDevice").unwrap() };
         let get_device_descriptor: Symbol<
-            unsafe extern "stdcall" fn(u32, *mut UsbDeviceDescriptor, *mut u32) -> bool,
+            unsafe extern "system" fn(u32, *mut UsbDeviceDescriptor, *mut u32) -> bool,
         > = unsafe { lib.get(b"CH375GetDeviceDescr").unwrap() };
 
         const INVALID_HANDLE: u32 = 0xffffffff;
@@ -648,14 +668,14 @@ pub mod ch375_driver {
             let lib = get_library_for_device(vid, pid)?;
             /*HANDLE WINAPI CH375OpenDevice( // Open CH375 device, return the handle, invalid if error
             ULONG	iIndex );  */
-            let open_device: Symbol<unsafe extern "stdcall" fn(u32) -> u32> =
+            let open_device: Symbol<unsafe extern "system" fn(u32) -> u32> =
                 unsafe { lib.get(b"CH375OpenDevice").unwrap() };
             /*VOID WINAPI CH375CloseDevice( // Close the CH375 device
             ULONG	iIndex );         // Specify the serial number of the CH375 device */
-            let close_device: Symbol<unsafe extern "stdcall" fn(u32)> =
+            let close_device: Symbol<unsafe extern "system" fn(u32)> =
                 unsafe { lib.get(b"CH375CloseDevice").unwrap() };
             let get_device_descriptor: Symbol<
-                unsafe extern "stdcall" fn(u32, *mut UsbDeviceDescriptor, *mut u32) -> bool,
+                unsafe extern "system" fn(u32, *mut UsbDeviceDescriptor, *mut u32) -> bool,
             > = unsafe { lib.get(b"CH375GetDeviceDescr").unwrap() };
 
             const INVALID_HANDLE: u32 = 0xffffffff;
@@ -666,7 +686,8 @@ pub mod ch375_driver {
                 if h != INVALID_HANDLE {
                     // In IAP mode, the device does not have a descriptor, so skip checking vid and pid.
                     let mut descr = unsafe { core::mem::zeroed() };
-                    let iap = vid == crate::probe::VENDOR_ID_IAP && pid == crate::probe::PRODUCT_ID_IAP;
+                    let iap =
+                        vid == crate::probe::VENDOR_ID_IAP && pid == crate::probe::PRODUCT_ID_IAP;
                     if !iap {
                         let mut len = core::mem::size_of::<UsbDeviceDescriptor>() as u32;
                         let _ = unsafe { get_device_descriptor(i, &mut descr, &mut len) };
@@ -697,7 +718,7 @@ pub mod ch375_driver {
             PULONG	ioLength);     // Point to the length unit, the length to be read when input, and the actual read length after return
              */
             let read_end_point: Symbol<
-                unsafe extern "stdcall" fn(u32, u32, *mut u8, *mut u32) -> bool,
+                unsafe extern "system" fn(u32, u32, *mut u8, *mut u32) -> bool,
             > = unsafe { lib.get(b"CH375ReadEndP").unwrap() };
 
             let mut len = buf.len() as u32;
@@ -721,7 +742,7 @@ pub mod ch375_driver {
             PVOID	iBuffer,        // Point to a buffer where the data to be written is placed
             PULONG	ioLength);      // Point to the length unit, the length to be written out when input, and the length actually written out after returnF */
             let write_end_point: Symbol<
-                unsafe extern "stdcall" fn(u32, u32, *mut u8, *mut u32) -> bool,
+                unsafe extern "system" fn(u32, u32, *mut u8, *mut u32) -> bool,
             > = unsafe { lib.get(b"CH375WriteEndP").unwrap() };
 
             let mut len = buf.len() as u32;
@@ -734,9 +755,8 @@ pub mod ch375_driver {
         fn set_timeout(&mut self, timeout: Duration) {
             let lib = get_library_for_device(self.vid, self.pid).unwrap();
 
-            let set_timeout_ex: Symbol<
-                unsafe extern "stdcall" fn(u32, u32, u32, u32, u32) -> bool,
-            > = unsafe { lib.get(b"CH375SetTimeoutEx").unwrap() };
+            let set_timeout_ex: Symbol<unsafe extern "system" fn(u32, u32, u32, u32, u32) -> bool> =
+                unsafe { lib.get(b"CH375SetTimeoutEx").unwrap() };
 
             let ds = timeout.as_millis() as u32;
 
@@ -749,7 +769,7 @@ pub mod ch375_driver {
     impl Drop for CH375USBDevice {
         fn drop(&mut self) {
             if let Ok(lib) = get_library_for_device(self.vid, self.pid) {
-                let close_device: Symbol<unsafe extern "stdcall" fn(u32)> =
+                let close_device: Symbol<unsafe extern "system" fn(u32)> =
                     unsafe { lib.get(b"CH375CloseDevice").unwrap() };
                 unsafe {
                     close_device(self.index);

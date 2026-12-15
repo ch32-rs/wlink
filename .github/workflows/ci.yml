@@ -130,9 +130,9 @@ jobs:
           body: |
             This is a nightly binary release of the wlink command line tool.
 
-            On Windows, the x64 build works with WCH's native driver (WCHLinkDrv)
-            and with WinUSB. The x86 build additionally supports the legacy
-            WCHLinkDLL.dll / CH375 driver; use it only when that driver is needed.
+            On Windows, x64 builds work with WCH's native driver (WCHLinkDrv),
+            WinUSB, and the CH375 driver when CH375DLL64.dll is available. The
+            x86 build also supports the legacy WCHLinkDLL.dll / CH375 driver.
           files: |
             wlink-*.tar.gz
             wlink-*.zip
