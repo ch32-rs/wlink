@@ -5,7 +5,8 @@
 Source: `RiscvChip` in
 [`src/lib.rs`](https://github.com/ch32-rs/wlink/blob/main/src/lib.rs). The
 one-byte value is returned by `AttachChip` and is passed to `SetSpeed` and to
-the special-erase subcommands.
+the special-erase subcommands. `0x11` GetChipInfo takes it as PAYLOAD[0] too —
+see [Chip Info and ESIG](chip-info.md).
 
 | Code | Family | Series / notes |
 | --- | --- | --- |

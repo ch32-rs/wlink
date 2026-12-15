@@ -32,8 +32,8 @@ firmware misdetects it as CH32V20X and wlink warns.
 
 `ProbeSession::dump_info`:
 
-1. `0x11 / 0x06 GetChipInfo::V2` when `version_code >= 29`, else
-   `0x11 / 0x09 GetChipInfo::V1` — see [Chip Info](chip-info.md).
+1. `0x11` GetChipInfo with the detected `riscvchip` family byte — see
+   [Chip Info](chip-info.md).
 2. `0x06 / 0x01 CheckReadProtect` → report whether flash is read-protected.
 3. If the family supports it, `0x0d / 0x04 GetChipRomRamSplit` → SRAM/CODE split mode.
 

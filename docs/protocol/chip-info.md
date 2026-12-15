@@ -35,10 +35,18 @@ this site list the known part numbers.
 
 ## `0x11` — GetChipInfo / ESignature
 
-| PAYLOAD[0] | Variant | When used |
-| --- | --- | --- |
-| `0x09` | `GetChipInfo::V1` | Firmware older than v2.9 (`version_code < 29`) |
-| `0x06` | `GetChipInfo::V2` | Firmware v2.9 and newer |
+PAYLOAD[0] is the chip's family byte — the same `riscvchip` code that
+`0x0d / 0x02` AttachChip returns and `SetSpeed` takes. WCH-LinkUtility builds
+`81 11 01 <family>` for every chip, passing the code straight from its
+`SetChipType` call (confirmed in `McuCompilerDll.dll!McuCompiler_GetChipInfo`
+and its callers in `WCH-LinkUtility.exe`). There is no firmware-version
+selection: the byte selects the family to read the ESIG block from.
+
+For example, CH32V103 is queried with `81 11 01 01`, CH32V003 with
+`81 11 01 09`, CH32V30X with `81 11 01 06`, CH32X035 with `81 11 01 0d`.
+
+The byte-to-family mapping is the full `riscvchip` table in
+[Constants and Chip Families](constants.md#riscvchip--chip-family-codes).
 
 > **This command does not follow the standard `82 CMD LEN PAYLOAD` response
 > format.** `ESignature` overrides `Response::from_raw` and reads a raw
@@ -94,6 +102,6 @@ Example from a test in `src/commands/mod.rs` (CH32V407VET):
 ## Chip family codes
 
 The one-byte `riscvchip` code is required by `SetSpeed` (`0x0c`), by the
-special erase subcommands (`0x0d / 0x08`, `0x0d / 0x0f`) and by several
-per-family behaviours. The complete 28-entry table is in
-[Constants and Chip Families](constants.md).
+`0x11` GetChipInfo request, by the special erase subcommands (`0x0d / 0x08`,
+`0x0d / 0x0f`) and by several per-family behaviours. The complete table is in
+[Constants and Chip Families](constants.md#riscvchip--chip-family-codes).

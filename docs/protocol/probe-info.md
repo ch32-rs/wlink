@@ -47,11 +47,10 @@ packed value as two nibbles, so an "impossible" minor carries into the major.
 | `02 16` | `0x36` | 42 | 3.6 | wlink source spells newer builds as `2.22` |
 | `02 0a` | `0x2a` | 30 | 2.10 (v30) | First firmware with SDI print |
 
-### Minimum firmware versions used by wlink
+### Minimum firmware version used by wlink
 
 | Constant | Value | Purpose |
 | --- | --- | --- |
-| `MIN_FW_VERSION_CHIP_INFO_V2` | 29 (`v2.9`) | Use `GetChipInfo::V2` (`0x11 / 0x06`) instead of V1 |
 | `MIN_FW_VERSION_CH32V205` | 42 (`v3.6`, sometimes written `2.22`) | First firmware that reports the new-generation CH32V205 family (`0xce`) correctly |
 
 Older firmware misdetects CH32V205 as CH32V20X with garbage ChipID/ESIG;
