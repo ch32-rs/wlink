@@ -89,10 +89,12 @@ The data endpoints carry no `81/82` header. Two shapes occur:
 - **Bulk output**: the flash algorithm blob for the chip family, then firmware
   data split into `write_pack_size` chunks, each padded with `0xff` to
   `data_packet_size` (see `WchLink::write_data_with_progress`).
-- **Bulk input**: `read_data(n)` accumulates 64-byte bulk reads until `n`
+- **Bulk input**: `read_data(n)` accumulates bulk reads until `n`
   bytes are collected. During a fast-program cycle, each written chunk is
   followed by a 4-byte acknowledgement on `0x82`; wlink checks that the last
-  byte is `0x04` (observed `41 01 01 04`).
+  byte is `0x04`. On LinkE v3.8 and later with CH32V205 or CH570/CH572,
+  wlink checks the full `41 01 01 04` acknowledgement.
 
-`ProbeSession::read_memory` reverses each 4-byte word of the returned memory
-buffer to compensate for the probe's word order.
+For bulk reads, `ProbeSession::read_memory` reverses each 4-byte word to
+compensate for the probe's word order. [CH570/CH572 CodeFlash reads](flows.md#memory-read)
+on LinkE v3.8 and later use DMI instead.

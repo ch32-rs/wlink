@@ -89,7 +89,7 @@ sent over the data endpoint after `0x02 / 0x05 Program::WriteFlashOP`. They are
 opaque byte arrays selected by `RiscvChip::get_flash_op`, for example
 `CH32V307: [u8; 446]`, `CH32V003: [u8; 498]`, `CH32H417: [u8; 618]`,
 `CH564: [u8; 1532]`. Some families have an `_ALT` variant. Packet and write
-chunk sizes come from `RiscvChip::data_packet_size` and
+chunk sizes come from `ProbeInfo::flash_packet_size` in `src/commands/control.rs` and
 `RiscvChip::write_pack_size` in `src/lib.rs`.
 
 ## Debug interface keys
