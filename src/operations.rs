@@ -361,6 +361,9 @@ impl ProbeSession {
 
     /// Read a continuous memory region, require MCU to be halted
     pub fn read_memory(&mut self, address: u32, length: u32) -> Result<Vec<u8>> {
+        if self.probe.info.needs_dmi_read(self.chip_family, address) {
+            return self.read_ch570_code(address, length);
+        }
         let mut length = length;
         if length % 4 != 0 {
             length = (length / 4 + 1) * 4;

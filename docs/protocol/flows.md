@@ -81,14 +81,21 @@ probe firmware mass-erases the option-byte page, destroying USER/Data/WRPR.
  8  0x02 / 0x08 Program::End
 ```
 
-`ProbeInfo::flash_packet_size` selects the per-family packet size with a
-[512-byte override for LinkE v3.8 and later on CH32V205](usb-transport.md#endpoints).
-That combination checks all four acknowledgement bytes. The block size
-still comes from `RiscvChip::write_pack_size` in `src/lib.rs`.
+On LinkE v3.8 and later, `ProbeInfo::flash_packet_size` selects
+[512-byte packets](usb-transport.md#endpoints) for CH32V205 and CH570/CH572.
+For these transfers wlink checks all four acknowledgement bytes. The block
+size still comes from `RiscvChip::write_pack_size` in `src/lib.rs`.
 
 ## Memory read
 
-`ProbeSession::read_memory(address, length)`:
+On LinkE v3.8 and later, `ProbeSession::read_memory` uses [DMI](dmi.md)
+for CH570/CH572 CodeFlash (family `0x8b`, addresses below `0x3c000`).
+The bulk reader returns the same value for erased words (`0xf3f9bda9`)
+and programmed `0xffffffff` words. The DMI path saves and restores
+`x5` and `x6`, rounds the requested length up to a multiple of four
+and rejects reads that would cross the end of CodeFlash.
+
+For other reads, `ProbeSession::read_memory` uses the bulk endpoints.
 
 1. Round `length` up to a multiple of 4.
 2. `0x03 SetReadMemoryRegion(address, len)`.
