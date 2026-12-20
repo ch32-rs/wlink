@@ -2,13 +2,14 @@ use std::{thread::sleep, time::Duration};
 
 use anyhow::Result;
 use wlink::{
-    RiscvChip, commands,
+    commands,
     dmi::DebugModuleInterface,
-    firmware::{Firmware, read_firmware_from_file},
+    firmware::{read_firmware_from_file, Firmware},
     operations::ProbeSession,
     probe::WchLink,
     regs,
     usb_device::DeviceSelector,
+    RiscvChip,
 };
 
 use clap::{Parser, Subcommand};
@@ -154,6 +155,18 @@ enum Commands {
         #[arg(long)]
         dap: bool,
     },
+    /// Enter or quit IAP mode (requires an index selector)
+    Iap {
+        #[arg(long)]
+        enter: bool,
+        #[arg(long)]
+        quit: bool,
+    },
+    /// Upgrade WCH-Link/E firmware (requires an index selector)
+    Upgrade {
+        /// Path to the upgrade firmware file to flash
+        path: String,
+    },
     /// List probes
     List {},
     /// Enable or disable power output
@@ -197,6 +210,8 @@ impl Commands {
             | Self::Resume {}
             | Self::Reset { .. }
             | Self::ModeSwitch { .. }
+            | Self::Iap { .. }
+            | Self::Upgrade { .. }
             | Self::SetPower { .. }
             | Self::SdiPrint(_) => true,
             Self::Dump { .. } | Self::Regs {} | Self::Status {} | Self::List {} | Self::Dev {} => {
@@ -258,6 +273,86 @@ fn main() -> Result<()> {
                 WchLink::switch_from_rv_to_dap(device)?;
             } else {
                 WchLink::switch_from_dap_to_rv(device)?;
+            }
+        }
+        Some(Commands::Iap { enter, quit }) => {
+            let device_index = require_index_selector(&device)?;
+            WchLink::list_probes()?;
+            log::warn!("This is an experimental feature, better use the WCH-LinkUtility!");
+            if !(enter ^ quit) {
+                println!("Please choose one mode to switch, either --enter or --quit");
+            } else if enter {
+                WchLink::iap_enter(device_index)?;
+            } else {
+                WchLink::iap_quit(device_index)?;
+            }
+        }
+        Some(Commands::Upgrade { path }) => {
+            let device_index = require_index_selector(&device)?;
+            WchLink::list_probes()?;
+            log::warn!("This is an experimental feature, better use the WCH-LinkUtility!");
+
+            let firmware = read_firmware_from_file(path)?;
+
+            match firmware {
+                Firmware::Binary(data) => {
+                    // Enter IAP mode
+                    WchLink::iap_enter(device_index)?;
+
+                    log::info!("Start firmware upgrade");
+                    log::info!("######################################");
+                    log::info!("DO NOT UNPLUG WCH-Link/E until done!!!");
+                    log::info!("######################################");
+
+                    // CH549 need to wait for a long time to enter IAP mode.
+                    sleep(Duration::from_millis(3500));
+
+                    // Erase flash
+                    WchLink::iap_erase(device_index)?;
+
+                    // Flash firmware
+                    log::info!("Flashing {} bytes", data.len());
+                    match WchLink::iap_flash_firmware(
+                        device_index,
+                        &data,
+                        commands::IapProgram::Write as u8,
+                    ) {
+                        Ok(_) => {}
+                        Err(e) => {
+                            log::error!("Firmware flash failed: {:?}", e);
+                            WchLink::iap_quit(device_index)?;
+                            return Err(wlink::Error::Custom("Firmware flash failed".into()).into());
+                        }
+                    }
+                    log::info!("Flash done");
+                    sleep(Duration::from_millis(500));
+                    // Verify firmware
+                    log::info!("Verifying");
+                    match WchLink::iap_flash_firmware(
+                        device_index,
+                        &data,
+                        commands::IapProgram::Verify as u8,
+                    ) {
+                        Ok(_) => {}
+                        Err(e) => {
+                            log::error!("Firmware verify failed: {:?}", e);
+                            WchLink::iap_quit(device_index)?;
+                            return Err(
+                                wlink::Error::Custom("Firmware verify failed".into()).into()
+                            );
+                        }
+                    }
+                    log::info!("Verify OK");
+                    sleep(Duration::from_millis(500));
+
+                    log::info!("Firmware upgrade completed successfully");
+
+                    // Quit IAP mode
+                    WchLink::iap_quit(device_index)?;
+                }
+                Firmware::Sections(_sections) => {
+                    log::error!("HEX firmware format not supported for WCH-Link upgrade");
+                }
             }
         }
         Some(Commands::List {}) => {
@@ -531,6 +626,15 @@ fn needs_explicit_probe(device: &Option<DeviceSelector>, command: &Option<Comman
             .is_some_and(Commands::requires_explicit_probe)
 }
 
+fn require_index_selector(device: &DeviceSelector) -> Result<usize> {
+    match device {
+        DeviceSelector::Index(index) => Ok(*index),
+        DeviceSelector::Serial(_) => {
+            anyhow::bail!("IAP operations require `-d <INDEX>` because IAP mode has no USB serial")
+        }
+    }
+}
+
 pub fn parse_number(s: &str) -> std::result::Result<u32, String> {
     let s = s.replace('_', "").to_lowercase();
     if let Some(hex_str) = s.strip_prefix("0x") {
@@ -623,6 +727,8 @@ mod tests {
             vec!["wlink", "set-power", "enable3v3"],
             vec!["wlink", "mode-switch", "--rv"],
             vec!["wlink", "sdi-print", "enable"],
+            vec!["wlink", "iap", "--enter"],
+            vec!["wlink", "upgrade", "firmware.bin"],
         ] {
             let cli = Cli::try_parse_from(args.clone()).unwrap();
             assert!(
@@ -640,6 +746,17 @@ mod tests {
                 "{selector} should count as an explicit selection"
             );
         }
+
+        assert_eq!(
+            require_index_selector(&DeviceSelector::Index(2)).unwrap(),
+            2
+        );
+        assert!(
+            require_index_selector(&DeviceSelector::Serial("D7708F065C7F".into()))
+                .unwrap_err()
+                .to_string()
+                .contains("IAP operations require `-d <INDEX>`")
+        );
 
         // Read-only commands keep the historical first-probe behaviour.
         for args in [

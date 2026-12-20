@@ -51,11 +51,18 @@ behaviour.
 On Windows, wlink tries these backends in order and uses the first one that can
 open a probe with the requested VID/PID:
 
-1. the legacy `WCHLinkDLL.dll` (CH375) DLL — 32-bit builds only;
+1. the WCH CH375 driver DLL — `WCHLinkDLL.dll` / `CH375DLL.dll` on x86 and
+   `CH375DLL64.dll` on x64;
 2. WCH's native driver (`WCHLinkDrv` / `WCHLinkW64.SYS`) — 64-bit Windows
    (x64 and ARM64). The backend is compiled for x86 too, but WCH ships no
    32-bit build of that driver;
 3. WinUSB via [Zadig](https://zadig.akeo.ie), through `nusb` — all platforms.
+
+The CH375 backend can access IAP-mode probes through the installed WCH CH375
+driver without rebinding them to WinUSB. On x64, `CH375DLL64.dll` is optional
+and is not bundled with wlink; place it next to the executable or on `PATH`.
+It is included in the [official WCH CH372/CH375 driver
+package](https://www.wch-ic.com/downloads/CH372DRV_ZIP.html).
 
 The native and WinUSB backends are not interchangeable at the USB level. A
 probe bound to WCH's native driver is **not** a WinUSB device: `nusb` can still

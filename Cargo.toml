@@ -35,7 +35,7 @@ serialport = "4.7"
 chrono = "0.4"
 clap-verbosity-flag = "3"
 
-[target.'cfg(all(target_os = "windows", target_arch = "x86"))'.dependencies]
+[target.'cfg(all(target_os = "windows", any(target_arch = "x86", target_arch = "x86_64")))'.dependencies]
 libloading = "0.9"
 
 # WCH's native Windows driver. It exposes a device interface instead of a
