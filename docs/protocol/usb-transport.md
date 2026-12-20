@@ -17,9 +17,15 @@ Source: [`src/probe.rs`](https://github.com/ch32-rs/wlink/blob/main/src/probe.rs
 | --- | --- | --- | --- |
 | RV (RISC-V debug/flash) | `0x1a86` | `0x8010` | The mode wlink operates in |
 | DAP (ARM SWD) | `0x1a86` | `0x8012` | wlink refuses to flash in this mode |
+| IAP (firmware update bootloader) | `0x4348` | `0x55e0` | Entered for a firmware update, or by holding the IAP button while plugging in (on models with a button, e.g. WCH-LinkE) |
 
-The same physical probe appears under one PID or the other depending on its
-mode. `wlink mode-switch` flips between them.
+The same physical probe appears under one of these PIDs depending on its
+mode. `wlink mode-switch` flips between RV and DAP; IAP mode is only used for
+firmware updates.
+
+On Linux, non-root users need the
+[udev rule](https://github.com/ch32-rs/wlink/blob/main/README.md#linux) from
+the README to open the probe.
 
 ## Endpoints
 

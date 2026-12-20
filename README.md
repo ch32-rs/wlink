@@ -112,8 +112,29 @@ Current firmware version: 2.15 (aka. v35).
 ### Linux
 
 > **Note**
-> On Linux, you should install libudev and libusb development lib first.
-> Like `sudo apt install libudev-dev libusb-1.0-0-dev` on Ubuntu.
+> When building from source, install the libudev development library first.
+> Like `sudo apt install libudev-dev` on Ubuntu.
+
+Non-root users need a udev rule to open the probe. Without one, opening it
+fails with a permission error:
+
+```text
+# /etc/udev/rules.d/50-wch-link.rules
+# WCH-Link: RV mode, DAP mode, IAP bootloader mode
+SUBSYSTEM=="usb", ATTR{idVendor}=="1a86", ATTR{idProduct}=="8010", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTR{idVendor}=="1a86", ATTR{idProduct}=="8012", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTR{idVendor}=="4348", ATTR{idProduct}=="55e0", TAG+="uaccess"
+```
+
+```bash
+sudo udevadm control --reload && sudo udevadm trigger
+```
+
+`TAG+="uaccess"` grants access to the user of the active local session.
+Alternatively, replace it with `MODE="0666"` (any user, including over SSH)
+or `GROUP="plugdev"` (members of `plugdev`; the group must exist, and some
+distributions do not create it by default). `4348:55e0` is the IAP bootloader
+used for firmware updates (the same VID/PID as WCH's chip ISP bootloader).
 
 #### Arch Linux
 
