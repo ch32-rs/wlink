@@ -282,7 +282,7 @@ impl ProbeSession {
     pub fn write_flash(&mut self, data: &[u8], address: u32) -> Result<()> {
         let chip_family = self.chip_family;
         let write_pack_size = chip_family.write_pack_size();
-        let data_packet_size = chip_family.data_packet_size();
+        let data_packet_size = self.probe.info.flash_packet_size(chip_family);
 
         if chip_family.support_flash_protect() {
             self.unprotect_flash()?;
@@ -334,8 +334,9 @@ impl ProbeSession {
                     bar.inc(nbytes as _);
                 })?;
             let rxbuf = self.probe.read_data(4)?;
-            // 41 01 01 04
-            if rxbuf[3] != 0x04 {
+            // LinkE v3.8 shares EP 0x82 with memory reads. A stale word
+            // ending in 04 must not be accepted as a V205 programming ACK.
+            if rxbuf[3] != 0x04 || (data_packet_size == 512 && rxbuf != [0x41, 1, 1, 4]) {
                 return Err(Error::Custom(format!(
                     // 0x05, 0x18, 0xff
                     "Error while fastprogram: {:02x?}",
@@ -360,6 +361,9 @@ impl ProbeSession {
 
     /// Read a continuous memory region, require MCU to be halted
     pub fn read_memory(&mut self, address: u32, length: u32) -> Result<Vec<u8>> {
+        if self.probe.info.needs_dmi_read(self.chip_family, address) {
+            return self.read_ch570_code(address, length);
+        }
         let mut length = length;
         if length % 4 != 0 {
             length = (length / 4 + 1) * 4;

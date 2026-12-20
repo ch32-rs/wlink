@@ -81,17 +81,26 @@ probe firmware mass-erases the option-byte page, destroying USER/Data/WRPR.
  8  0x02 / 0x08 Program::End
 ```
 
-`data_packet_size` and `write_pack_size` are per-family; see
-`RiscvChip::data_packet_size` / `write_pack_size` in `src/lib.rs`.
+On LinkE v3.8 and later, `ProbeInfo::flash_packet_size` selects
+[512-byte packets](usb-transport.md#endpoints) for CH32V205 and CH570/CH572.
+For these transfers wlink checks all four acknowledgement bytes. The block
+size still comes from `RiscvChip::write_pack_size` in `src/lib.rs`.
 
 ## Memory read
 
-`ProbeSession::read_memory(address, length)`:
+On LinkE v3.8 and later, `ProbeSession::read_memory` uses [DMI](dmi.md)
+for CH570/CH572 CodeFlash (family `0x8b`, addresses below `0x3c000`).
+The bulk reader returns the same value for erased words (`0xf3f9bda9`)
+and programmed `0xffffffff` words. The DMI path saves and restores
+`x5` and `x6`, rounds the requested length up to a multiple of four
+and rejects reads that would cross the end of CodeFlash.
+
+For other reads, `ProbeSession::read_memory` uses the bulk endpoints.
 
 1. Round `length` up to a multiple of 4.
 2. `0x03 SetReadMemoryRegion(address, len)`.
 3. `0x02 / 0x0c Program::ReadMemory`.
-4. `0x82` data endpoint: read `len` bytes in 64-byte bulk chunks.
+4. `0x82` data endpoint: read `len` bytes in [bulk packets](usb-transport.md#endpoints).
 5. Reverse each 4-byte word to fix the probe's word order.
 
 A leading `A9 BD F9 F3` sequence indicates a read from an invalid location or
