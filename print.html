@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-8b5ffb99.js";
+            window.path_to_searchindex_js = "searchindex-5c054cf8.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-ecefeea2.js"></script>
@@ -338,11 +338,16 @@ Windows additionally has two vendor-specific backends that are tried before
 <tbody>
 <tr><td>RV (RISC-V debug/flash)</td><td><code>0x1a86</code></td><td><code>0x8010</code></td><td>The mode wlink operates in</td></tr>
 <tr><td>DAP (ARM SWD)</td><td><code>0x1a86</code></td><td><code>0x8012</code></td><td>wlink refuses to flash in this mode</td></tr>
+<tr><td>IAP (firmware update bootloader)</td><td><code>0x4348</code></td><td><code>0x55e0</code></td><td>Entered for a firmware update, or by holding the IAP button while plugging in (on models with a button, e.g. WCH-LinkE)</td></tr>
 </tbody>
 </table>
 </div>
-<p>The same physical probe appears under one PID or the other depending on its
-mode. <code>wlink mode-switch</code> flips between them.</p>
+<p>The same physical probe appears under one of these PIDs depending on its
+mode. <code>wlink mode-switch</code> flips between RV and DAP; IAP mode is only used for
+firmware updates.</p>
+<p>On Linux, non-root users need the
+<a href="https://github.com/ch32-rs/wlink/blob/main/README.md#linux">udev rule</a> from
+the README to open the probe.</p>
 <h2 id="endpoints"><a class="header" href="#endpoints">Endpoints</a></h2>
 <div class="table-wrapper">
 <table>
