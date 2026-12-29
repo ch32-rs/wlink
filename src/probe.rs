@@ -340,20 +340,17 @@ impl WchLink {
 
     pub(crate) fn read_data(&mut self, n: usize) -> Result<Vec<u8>> {
         let mut buf = Vec::with_capacity(n);
-        // LinkE v3.8 can return a full high-speed bulk packet. The backend
-        // drops its reader after this call, so consume the entire packet.
-        let mut packet = [0u8; 512];
-        let chunk = if self.info.linke_v38_or_newer() {
-            &mut packet[..]
-        } else {
-            &mut packet[..64]
-        };
+        // On USB-HS probes (such as LinkE v3.8), a single bulk transfer can
+        // return up to max_packet_size bytes (512). The backend drops its
+        // reader after this call, so consume the entire packet.
+        let packet_size = self.device.max_bulk_packet_size(DATA_ENDPOINT_IN).max(1);
+        let mut packet = vec![0u8; packet_size];
         while buf.len() < n {
-            let count = self.device.read_endpoint(DATA_ENDPOINT_IN, chunk)?;
+            let count = self.device.read_endpoint(DATA_ENDPOINT_IN, &mut packet)?;
             if count == 0 || count > n - buf.len() {
                 return Err(Error::InvalidPayloadLength);
             }
-            buf.extend_from_slice(&chunk[..count]);
+            buf.extend_from_slice(&packet[..count]);
         }
         log::trace!("read data ep {} bytes", n);
         if n <= 10 {
@@ -447,16 +444,36 @@ mod tests {
     use crate::usb_device::AttachedDevice;
 
     #[derive(Debug)]
-    struct Packets(std::collections::VecDeque<Vec<u8>>);
+    struct Packets {
+        queue: std::collections::VecDeque<Vec<u8>>,
+        max_packet_size: usize,
+    }
+
+    impl Packets {
+        fn new(
+            packets: impl Into<std::collections::VecDeque<Vec<u8>>>,
+            max_packet_size: usize,
+        ) -> Self {
+            Self {
+                queue: packets.into(),
+                max_packet_size,
+            }
+        }
+    }
 
     impl USBDeviceBackend for Packets {
+        fn max_bulk_packet_size(&self, ep: u8) -> usize {
+            assert_eq!(ep, DATA_ENDPOINT_IN);
+            self.max_packet_size
+        }
+
         fn open_nth(_: u16, _: u16, _: usize) -> Result<Box<dyn USBDeviceBackend>> {
             unreachable!()
         }
 
         fn read_endpoint(&mut self, ep: u8, buf: &mut [u8]) -> Result<usize> {
             assert_eq!(ep, DATA_ENDPOINT_IN);
-            let packet = self.0.pop_front().expect("unexpected read");
+            let packet = self.queue.pop_front().expect("unexpected read");
             assert!(buf.len() >= packet.len());
             buf[..packet.len()].copy_from_slice(&packet);
             Ok(packet.len())
@@ -464,7 +481,7 @@ mod tests {
 
         fn write_endpoint(&mut self, ep: u8, data: &[u8]) -> Result<()> {
             assert_eq!(ep, DATA_ENDPOINT_OUT);
-            assert_eq!(data, self.0.pop_front().expect("unexpected write"));
+            assert_eq!(data, self.queue.pop_front().expect("unexpected write"));
             Ok(())
         }
     }
@@ -487,7 +504,7 @@ mod tests {
                 minor_version: 24,
                 variant: WchLinkVariant::ECh32v305,
             },
-            device: Box::new(Packets(packets.into())),
+            device: Box::new(Packets::new(packets, 512)),
         };
         let mut data = vec![0xaa; 512];
         data.extend_from_slice(&[0x55; 4]);
@@ -503,6 +520,19 @@ mod tests {
             probe.read_data(4),
             Err(Error::InvalidPayloadLength)
         ));
+    }
+
+    #[test]
+    fn read_data_uses_backend_max_bulk_packet_size() {
+        let mut probe = WchLink {
+            info: ProbeInfo {
+                major_version: 3,
+                minor_version: 7,
+                variant: WchLinkVariant::ECh32v305,
+            },
+            device: Box::new(Packets::new([vec![0xab; 512]], 512)),
+        };
+        assert_eq!(probe.read_data(512).unwrap(), vec![0xab; 512]);
     }
 
     fn attached(index: usize, serial: Option<&str>, serial_selectable: bool) -> AttachedDevice {
