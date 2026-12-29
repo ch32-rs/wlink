@@ -91,6 +91,13 @@ impl FromStr for DeviceSelector {
 pub trait USBDeviceBackend: Debug {
     fn set_timeout(&mut self, _timeout: Duration) {}
 
+    /// Maximum USB bulk IN packet size for `ep`. Backends that drop unread
+    /// packet tails when a temporary reader is dropped (such as `nusb` on
+    /// USB-HS) override this so callers read a full packet at a time.
+    fn max_bulk_packet_size(&self, _ep: u8) -> usize {
+        64
+    }
+
     fn read_endpoint(&mut self, ep: u8, buf: &mut [u8]) -> Result<usize>;
 
     /// Opens the Nth matching probe. Backends that can read USB serial numbers
@@ -399,6 +406,13 @@ pub mod libusb {
                     open_info(device_info)
                 }
             }
+        }
+
+        fn max_bulk_packet_size(&self, ep: u8) -> usize {
+            self.interface
+                .endpoint::<Bulk, In>(ep)
+                .map(|endpoint| endpoint.max_packet_size())
+                .unwrap_or(64)
         }
 
         fn read_endpoint(&mut self, ep: u8, buf: &mut [u8]) -> Result<usize> {

@@ -4,7 +4,7 @@
 /// - RISC-V QingKeV2 Microprocessor Debug Manual.
 /// - RISC-V Debug Specification 0.13.2
 use crate::{
-    commands::{DmiOp, control::CH570_CODE_END},
+    commands::DmiOp,
     error::{AbstractcsCmdErr, Error, Result},
     operations::ProbeSession,
     probe::WchLink,
@@ -71,6 +71,39 @@ impl DebugModuleInterface for WchLink {
         self.send_command(DmiOp::write(reg, value))?;
         Ok(())
     }
+}
+
+/// End of CH570/CH572 CodeFlash (240 KiB).
+pub(crate) const CH570_CODE_END: u32 = 240 * 1024;
+
+/// Aligned DMI window for a CH570/CH572 CodeFlash read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct CodeReadWindow {
+    start: u32,
+    read_len: u32,
+    skip: usize,
+    len: usize,
+}
+
+/// Returns `None` for `len == 0`. As for bulk reads, `len` is rounded up to a
+/// word, including for an unaligned start; the aligned window must end at
+/// or before `CH570_CODE_END`.
+fn ch570_code_read_window(addr: u32, len: u32) -> Result<Option<CodeReadWindow>> {
+    if len == 0 {
+        return Ok(None);
+    }
+    let available = CH570_CODE_END.saturating_sub(addr) & !3;
+    if len > available {
+        return Err(Error::Custom("Read exceeds CH570/CH572 CodeFlash".into()));
+    }
+    let len = len.next_multiple_of(4);
+    let offset = addr % 4;
+    Ok(Some(CodeReadWindow {
+        start: addr - offset,
+        read_len: (offset + len).next_multiple_of(4),
+        skip: offset as usize,
+        len: len as usize,
+    }))
 }
 
 impl ProbeSession {
@@ -210,6 +243,7 @@ impl ProbeSession {
         }
 
         self.probe.dmi_write(0x17, 0x00221006)?; // data0 <- x6
+        let abstractcs: Abstractcs = self.probe.read_dmi_reg()?;
         if abstractcs.busy() {
             return Err(Error::AbstractCommandError(AbstractcsCmdErr::Busy)); //resue busy
         }
@@ -320,20 +354,14 @@ impl ProbeSession {
     pub(crate) fn read_ch570_code(&mut self, addr: u32, len: u32) -> Result<Vec<u8>> {
         const X5: u16 = 0x1005;
         const X6: u16 = 0x1006;
-        if len == 0 {
+        let Some(window) = ch570_code_read_window(addr, len)? else {
             return Ok(Vec::new());
-        }
-        let available = CH570_CODE_END.saturating_sub(addr) & !3;
-        if len > available {
-            return Err(Error::Custom("Read exceeds CH570/CH572 CodeFlash".into()));
-        }
-        let len = len.next_multiple_of(4);
-        let offset = addr % 4;
+        };
         log::info!("Reading CH570/CH572 CodeFlash through DMI");
         self.ensure_mcu_halt()?;
         let x5 = self.read_reg(X5)?;
         let x6 = self.read_reg(X6)?;
-        let data = self.read_memory_by_dmi(addr - offset, (offset + len).next_multiple_of(4));
+        let data = self.read_memory_by_dmi(window.start, window.read_len);
         // Attempt both restores even if the read or the first restore failed.
         let restore_x5 = self
             .clear_abstractcs_cmderr()
@@ -341,11 +369,24 @@ impl ProbeSession {
         let restore_x6 = self
             .clear_abstractcs_cmderr()
             .and_then(|_| self.write_reg(X6, x6));
-        restore_x5?;
-        restore_x6?;
-        let mut data = data?;
-        data.drain(..offset as usize);
-        data.truncate(len as usize);
+        let mut data = match data {
+            Ok(data) => {
+                restore_x5?;
+                restore_x6?;
+                data
+            }
+            Err(err) => {
+                if let Err(e) = restore_x5 {
+                    log::warn!("Failed to restore x5 after CodeFlash read error: {e}");
+                }
+                if let Err(e) = restore_x6 {
+                    log::warn!("Failed to restore x6 after CodeFlash read error: {e}");
+                }
+                return Err(err);
+            }
+        };
+        data.drain(..window.skip);
+        data.truncate(window.len);
         Ok(data)
     }
 
@@ -722,4 +763,77 @@ fn parse_misa(misa: u32) -> Option<String> {
         }
     }
     Some(s)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ch570_code_read_window_handles_zero_aligned_unaligned_and_bounds() {
+        assert_eq!(ch570_code_read_window(0x1000, 0).unwrap(), None);
+
+        let w = ch570_code_read_window(0x0, 8).unwrap().unwrap();
+        assert_eq!(
+            w,
+            CodeReadWindow {
+                start: 0x0,
+                read_len: 8,
+                skip: 0,
+                len: 8,
+            }
+        );
+        assert!(w.start + w.read_len <= CH570_CODE_END);
+
+        let w = ch570_code_read_window(0x3bffc, 4).unwrap().unwrap();
+        assert_eq!(
+            w,
+            CodeReadWindow {
+                start: 0x3bffc,
+                read_len: 4,
+                skip: 0,
+                len: 4,
+            }
+        );
+        assert!(w.start + w.read_len <= CH570_CODE_END);
+
+        let w = ch570_code_read_window(0x3bff8, 8).unwrap().unwrap();
+        assert_eq!(
+            w,
+            CodeReadWindow {
+                start: 0x3bff8,
+                read_len: 8,
+                skip: 0,
+                len: 8,
+            }
+        );
+        assert_eq!(w.start + w.read_len, CH570_CODE_END);
+
+        // Unaligned start within bounds: 0x3bff9..0x3bffd -> read 0x3bff8..0x3c000
+        let w = ch570_code_read_window(0x3bff9, 4).unwrap().unwrap();
+        assert_eq!(
+            w,
+            CodeReadWindow {
+                start: 0x3bff8,
+                read_len: 8,
+                skip: 1,
+                len: 4,
+            }
+        );
+        assert!(w.start + w.read_len <= CH570_CODE_END);
+
+        // Exceeds CH570_CODE_END when rounded up to 4 bytes
+        assert!(matches!(
+            ch570_code_read_window(0x3bffe, 1),
+            Err(Error::Custom(_))
+        ));
+        assert!(matches!(
+            ch570_code_read_window(0x3c000, 4),
+            Err(Error::Custom(_))
+        ));
+        assert!(matches!(
+            ch570_code_read_window(0x3bffc, 5),
+            Err(Error::Custom(_))
+        ));
+    }
 }

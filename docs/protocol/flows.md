@@ -70,14 +70,14 @@ probe firmware mass-erases the option-byte page, destroying USER/Data/WRPR.
  2  0x01 SetWriteMemoryRegion(address, len)
  3  0x02 / 0x05 Program::WriteFlashOP
  4  data EP 0x02: write the family's flash algorithm blob
-                  (padded to data_packet_size, see src/flash_op.rs)
+                  (padded to ProbeInfo::flash_packet_size, see src/flash_op.rs)
  5  0x02 / 0x07 Program::Unknown07AfterFlashOPWritten
     → response must be 0x07
  6  0x02 / 0x02 Program::WriteFlash
  7  for each write_pack_size chunk:
-       data EP 0x02: write chunk (0xff-padded to data_packet_size)
+       data EP 0x02: write chunk (0xff-padded to ProbeInfo::flash_packet_size)
        data EP 0x82: read 4-byte ack, last byte must be 0x04
-                     (observed 41 01 01 04)
+                     (full 41 01 01 04 on LinkE v3.8+)
  8  0x02 / 0x08 Program::End
 ```
 

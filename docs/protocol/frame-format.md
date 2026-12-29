@@ -88,7 +88,8 @@ The data endpoints carry no `81/82` header. Two shapes occur:
 
 - **Bulk output**: the flash algorithm blob for the chip family, then firmware
   data split into `write_pack_size` chunks, each padded with `0xff` to
-  `data_packet_size` (see `WchLink::write_data_with_progress`).
+  `ProbeInfo::flash_packet_size` (the family's `data_packet_size`, or 512 bytes
+  on LinkE v3.8 and later; see `WchLink::write_data_with_progress`).
 - **Bulk input**: `read_data(n)` accumulates bulk reads until `n`
   bytes are collected. During a fast-program cycle, each written chunk is
   followed by a 4-byte acknowledgement on `0x82`; wlink checks that the last

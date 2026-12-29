@@ -1,10 +1,8 @@
 //! Probe control commands. COMMAND_ID = 0x0d
 
-use crate::{RiscvChip, probe::WchLinkVariant};
+use crate::{RiscvChip, dmi::CH570_CODE_END, probe::WchLinkVariant};
 
 use super::*;
-
-pub(crate) const CH570_CODE_END: u32 = 240 * 1024;
 
 /// GetDeviceVersion (0x0d, 0x01)
 #[derive(Debug)]
@@ -36,6 +34,17 @@ impl ProbeInfo {
             512
         } else {
             chip.data_packet_size()
+        }
+    }
+
+    /// LinkE v3.8 shares EP 0x82 with memory reads, so a stale word ending
+    /// in 0x04 must not be accepted as a programming ACK there. Older probes
+    /// only guarantee the last byte.
+    pub(crate) fn is_valid_flash_ack(&self, ack: &[u8]) -> bool {
+        if self.linke_v38_or_newer() {
+            ack == [0x41, 0x01, 0x01, 0x04]
+        } else {
+            ack.last() == Some(&0x04)
         }
     }
 
@@ -322,6 +331,30 @@ mod tests {
             let mut other = info(3, 8);
             other.variant = WchLinkVariant::WCh32v208;
             assert_eq!(other.flash_packet_size(chip), default);
+        }
+    }
+
+    #[test]
+    fn strict_flash_ack_applies_only_to_linke_v38_or_newer() {
+        assert!(info(3, 8).is_valid_flash_ack(&[0x41, 0x01, 0x01, 0x04]));
+        assert!(info(3, 9).is_valid_flash_ack(&[0x41, 0x01, 0x01, 0x04]));
+        assert!(!info(3, 8).is_valid_flash_ack(&[0x00, 0x00, 0x00, 0x04]));
+        assert!(!info(3, 8).is_valid_flash_ack(&[0x41, 0x01, 0x01, 0x05]));
+
+        let ch549 = ProbeInfo {
+            major_version: 3,
+            minor_version: 8,
+            variant: WchLinkVariant::Ch549,
+        };
+        let linkw = ProbeInfo {
+            major_version: 3,
+            minor_version: 8,
+            variant: WchLinkVariant::WCh32v208,
+        };
+        for probe in [info(3, 7), ch549, linkw] {
+            assert!(probe.is_valid_flash_ack(&[0x41, 0x01, 0x01, 0x04]));
+            assert!(probe.is_valid_flash_ack(&[0x00, 0x00, 0x00, 0x04]));
+            assert!(!probe.is_valid_flash_ack(&[0x41, 0x01, 0x01, 0x05]));
         }
     }
 
