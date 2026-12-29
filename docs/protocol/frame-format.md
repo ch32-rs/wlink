@@ -92,7 +92,7 @@ The data endpoints carry no `81/82` header. Two shapes occur:
 - **Bulk input**: `read_data(n)` accumulates bulk reads until `n`
   bytes are collected. During a fast-program cycle, each written chunk is
   followed by a 4-byte acknowledgement on `0x82`; wlink checks that the last
-  byte is `0x04`. On LinkE v3.8 and later with CH32V205 or CH570/CH572,
+  byte is `0x04`. On LinkE v3.8 and later with CH32V205, CH570/CH572 or CH586/CH587,
   wlink checks the full `41 01 01 04` acknowledgement.
 
 For bulk reads, `ProbeSession::read_memory` reverses each 4-byte word to

@@ -82,7 +82,8 @@ probe firmware mass-erases the option-byte page, destroying USER/Data/WRPR.
 ```
 
 On LinkE v3.8 and later, `ProbeInfo::flash_packet_size` selects
-[512-byte packets](usb-transport.md#endpoints) for CH32V205 and CH570/CH572.
+[512-byte packets](usb-transport.md#endpoints) for CH32V205, CH570/CH572 and
+CH586/CH587.
 For these transfers wlink checks all four acknowledgement bytes. The block
 size still comes from `RiscvChip::write_pack_size` in `src/lib.rs`.
 

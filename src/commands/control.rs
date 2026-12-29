@@ -28,11 +28,15 @@ impl ProbeInfo {
             && self.version_code() >= Self::version_code_of(3, 8)
     }
 
-    /// LinkE v3.8 advances by 512 bytes per packet on the V205 and
-    /// CH570/CH572, even for a short OUT. Use this size for both the
-    /// flash algorithm and its data.
+    /// LinkE v3.8 advances by 512 bytes per packet on the V205,
+    /// CH570/CH572 and CH586/CH587, even for a short OUT. Use this size
+    /// for both the flash algorithm and its data.
     pub(crate) fn flash_packet_size(&self, chip: RiscvChip) -> usize {
-        if matches!(chip, RiscvChip::CH32V205 | RiscvChip::CH570) && self.linke_v38_or_newer() {
+        if matches!(
+            chip,
+            RiscvChip::CH32V205 | RiscvChip::CH570 | RiscvChip::CH586
+        ) && self.linke_v38_or_newer()
+        {
             512
         } else {
             chip.data_packet_size()
@@ -323,6 +327,21 @@ mod tests {
         assert_eq!(other.flash_packet_size(RiscvChip::CH32V003), 64);
         other.variant = WchLinkVariant::WCh32v208;
         assert_eq!(other.flash_packet_size(chip), 256);
+    }
+
+    #[test]
+    fn linke_ch586_ch587_packet_size_follows_firmware() {
+        let family = RiscvChip::CH586;
+        assert_eq!(
+            <RiscvChip as clap::ValueEnum>::from_str("CH587", false).unwrap(),
+            family
+        );
+        assert_eq!(info(3, 7).flash_packet_size(family), 256);
+        assert_eq!(info(2, 24).flash_packet_size(family), 512);
+        assert_eq!(info(3, 8).flash_packet_size(family), 512);
+        let mut other = info(3, 8);
+        other.variant = WchLinkVariant::WCh32v208;
+        assert_eq!(other.flash_packet_size(family), 256);
     }
 
     #[test]

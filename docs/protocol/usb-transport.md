@@ -39,7 +39,7 @@ packet would discard the remaining bytes when the reader is dropped.
 Blocking nusb reads use the configured timeout (5 seconds by default).
 
 On WCH-LinkE v3.8 and later, wlink sends the flash algorithm and firmware
-in 512-byte packets for CH32V205 and CH570/CH572. With 256-byte transfers
+in 512-byte packets for CH32V205, CH570/CH572 and CH586/CH587. With 256-byte transfers
 on v3.8, successive input fragments landed 512 bytes apart in flash on
 both CH32V205 and CH572 even when the probe reported success. Each
 4096-byte write block gets one acknowledgement. Only the last packet
