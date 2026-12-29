@@ -335,7 +335,7 @@ impl ProbeSession {
                 })?;
             let rxbuf = self.probe.read_data(4)?;
             // LinkE v3.8 shares EP 0x82 with memory reads. A stale word
-            // ending in 04 must not be accepted as a V205 programming ACK.
+            // ending in 04 must not be accepted as a programming ACK.
             if rxbuf[3] != 0x04 || (data_packet_size == 512 && rxbuf != [0x41, 1, 1, 4]) {
                 return Err(Error::Custom(format!(
                     // 0x05, 0x18, 0xff

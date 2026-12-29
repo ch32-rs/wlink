@@ -28,19 +28,11 @@ impl ProbeInfo {
             && self.version_code() >= Self::version_code_of(3, 8)
     }
 
-    /// LinkE v3.8 advances by 512 bytes per packet on these families,
-    /// even for a short OUT. Use this size for both the flash algorithm
-    /// and its data. Only families confirmed on hardware are listed.
+    /// LinkE v3.8 advances by 512 bytes per packet even for a short OUT,
+    /// on every chip family tested so far. Use this size for both the
+    /// flash algorithm and its data.
     pub(crate) fn flash_packet_size(&self, chip: RiscvChip) -> usize {
-        if matches!(
-            chip,
-            RiscvChip::CH32V20X
-                | RiscvChip::CH32V205
-                | RiscvChip::CH59X
-                | RiscvChip::CH570
-                | RiscvChip::CH586
-        ) && self.linke_v38_or_newer()
-        {
+        if self.linke_v38_or_newer() {
             512
         } else {
             chip.data_packet_size()
@@ -319,64 +311,28 @@ mod tests {
     }
 
     #[test]
-    fn linke_v205_packet_size_follows_firmware() {
-        let chip = RiscvChip::CH32V205;
-        assert_eq!(info(2, 23).flash_packet_size(chip), 256);
-        assert_eq!(info(3, 7).flash_packet_size(chip), 256);
-        assert_eq!(info(2, 24).flash_packet_size(chip), 512);
-        assert_eq!(info(3, 8).flash_packet_size(chip), 512);
-        assert_eq!(info(3, 9).flash_packet_size(chip), 512);
-        let mut other = info(3, 8);
-        assert_eq!(other.flash_packet_size(RiscvChip::CH32X035), 256);
-        assert_eq!(other.flash_packet_size(RiscvChip::CH32V003), 64);
-        other.variant = WchLinkVariant::WCh32v208;
-        assert_eq!(other.flash_packet_size(chip), 256);
-    }
-
-    #[test]
-    fn linke_v20x_and_ch59x_packet_size_follows_firmware() {
-        for chip in [RiscvChip::CH32V20X, RiscvChip::CH59X] {
-            assert_eq!(info(3, 7).flash_packet_size(chip), 256);
+    fn linke_v38_packet_size_applies_to_every_family() {
+        for &chip in <RiscvChip as clap::ValueEnum>::value_variants() {
+            let default = chip.data_packet_size();
+            assert_eq!(info(2, 23).flash_packet_size(chip), default);
+            assert_eq!(info(3, 7).flash_packet_size(chip), default);
             assert_eq!(info(2, 24).flash_packet_size(chip), 512);
             assert_eq!(info(3, 8).flash_packet_size(chip), 512);
+            assert_eq!(info(3, 9).flash_packet_size(chip), 512);
             let mut other = info(3, 8);
             other.variant = WchLinkVariant::WCh32v208;
-            assert_eq!(other.flash_packet_size(chip), 256);
+            assert_eq!(other.flash_packet_size(chip), default);
         }
     }
 
     #[test]
-    fn linke_ch586_ch587_packet_size_follows_firmware() {
-        let family = RiscvChip::CH586;
-        assert_eq!(
-            <RiscvChip as clap::ValueEnum>::from_str("CH587", false).unwrap(),
-            family
-        );
-        assert_eq!(info(3, 7).flash_packet_size(family), 256);
-        assert_eq!(info(2, 24).flash_packet_size(family), 512);
-        assert_eq!(info(3, 8).flash_packet_size(family), 512);
-        let mut other = info(3, 8);
-        other.variant = WchLinkVariant::WCh32v208;
-        assert_eq!(other.flash_packet_size(family), 256);
-    }
-
-    #[test]
-    fn linke_ch570_ch572_packet_size_follows_firmware() {
-        let family = RiscvChip::CH570;
-        assert_eq!(
-            <RiscvChip as clap::ValueEnum>::from_str("CH572", false).unwrap(),
-            family
-        );
-        assert_eq!(
-            info(3, 8).flash_packet_size(RiscvChip::CH57X),
-            RiscvChip::CH57X.data_packet_size()
-        );
-        assert_eq!(info(3, 7).flash_packet_size(family), 256);
-        assert_eq!(info(2, 24).flash_packet_size(family), 512);
-        assert_eq!(info(3, 8).flash_packet_size(family), 512);
-        let mut other = info(3, 8);
-        other.variant = WchLinkVariant::WCh32v208;
-        assert_eq!(other.flash_packet_size(family), 256);
+    fn ch572_and_ch587_select_their_probe_family() {
+        for (name, family) in [("CH572", RiscvChip::CH570), ("CH587", RiscvChip::CH586)] {
+            assert_eq!(
+                <RiscvChip as clap::ValueEnum>::from_str(name, false).unwrap(),
+                family
+            );
+        }
     }
 
     #[test]
