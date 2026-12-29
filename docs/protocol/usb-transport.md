@@ -37,14 +37,18 @@ the README to open the probe.
 | `0x82` | IN | Data endpoint: memory dump, per-chunk write acknowledgement |
 | `0x02` | OUT (DAP mode only) | Raw mode-switch frame |
 
-Command reads use a 64-byte buffer; a single bulk read is treated as one
-response frame. Data-endpoint transfers are streams, not frames: wlink loops
-over 64-byte bulk reads until the requested byte count is reached, and pads the
-final written chunk with `0xff` to the family's data packet size.
+Command reads use a 64-byte buffer. Data reads on WCH-LinkE v3.8 and later
+allow a full 512-byte packet. Older firmware and other probes use 64 bytes.
+The nusb backend creates a reader for each call. Its internal buffer rounds
+up to the endpoint packet size, so copying only 64 bytes from a longer
+packet would discard the remaining bytes when the reader is dropped.
+Blocking nusb reads use the configured timeout (5 seconds by default).
 
-The `nusb` backend stores a 5-second default in `NusbDevice::timeout`; the
-current bulk read/write calls do not apply it and rely on nusb's own blocking
-behaviour.
+On WCH-LinkE v3.8 and later, wlink sends the flash algorithm and firmware
+in 512-byte packets for every chip family. With shorter packets on v3.8,
+only the first one landed correctly in flash, often with success reported.
+Each write block gets one acknowledgement. Only the last packet of a block
+needs padding with `0xff`.
 
 ## Windows driver backends
 

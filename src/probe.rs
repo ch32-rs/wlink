@@ -340,25 +340,26 @@ impl WchLink {
 
     pub(crate) fn read_data(&mut self, n: usize) -> Result<Vec<u8>> {
         let mut buf = Vec::with_capacity(n);
-        let mut bytes_read = 0;
-        while bytes_read < n {
-            let mut chunk = vec![0u8; 64];
-            let chunk_read = self.device.read_endpoint(DATA_ENDPOINT_IN, &mut chunk)?;
-            buf.extend_from_slice(&chunk[..chunk_read]);
-            bytes_read += chunk_read;
+        // LinkE v3.8 can return a full high-speed bulk packet. The backend
+        // drops its reader after this call, so consume the entire packet.
+        let mut packet = [0u8; 512];
+        let chunk = if self.info.linke_v38_or_newer() {
+            &mut packet[..]
+        } else {
+            &mut packet[..64]
+        };
+        while buf.len() < n {
+            let count = self.device.read_endpoint(DATA_ENDPOINT_IN, chunk)?;
+            if count == 0 || count > n - buf.len() {
+                return Err(Error::InvalidPayloadLength);
+            }
+            buf.extend_from_slice(&chunk[..count]);
         }
-        if bytes_read != n {
-            return Err(crate::Error::InvalidPayloadLength);
+        log::trace!("read data ep {} bytes", n);
+        if n <= 10 {
+            log::trace!("recv data {}", hex::encode(&buf));
         }
-        log::trace!("read data ep {} bytes", bytes_read);
-        if bytes_read <= 10 {
-            log::trace!("recv data {}", hex::encode(&buf[..bytes_read]));
-        }
-        if bytes_read != n {
-            log::warn!("read data ep {} bytes", bytes_read);
-            return Err(Error::InvalidPayloadLength);
-        }
-        Ok(buf[..n].to_vec())
+        Ok(buf)
     }
 
     pub(crate) fn write_data(&mut self, buf: &[u8], packet_len: usize) -> Result<()> {
@@ -444,6 +445,65 @@ pub fn watch_serial() -> Result<()> {
 mod tests {
     use super::*;
     use crate::usb_device::AttachedDevice;
+
+    #[derive(Debug)]
+    struct Packets(std::collections::VecDeque<Vec<u8>>);
+
+    impl USBDeviceBackend for Packets {
+        fn open_nth(_: u16, _: u16, _: usize) -> Result<Box<dyn USBDeviceBackend>> {
+            unreachable!()
+        }
+
+        fn read_endpoint(&mut self, ep: u8, buf: &mut [u8]) -> Result<usize> {
+            assert_eq!(ep, DATA_ENDPOINT_IN);
+            let packet = self.0.pop_front().expect("unexpected read");
+            assert!(buf.len() >= packet.len());
+            buf[..packet.len()].copy_from_slice(&packet);
+            Ok(packet.len())
+        }
+
+        fn write_endpoint(&mut self, ep: u8, data: &[u8]) -> Result<()> {
+            assert_eq!(ep, DATA_ENDPOINT_OUT);
+            assert_eq!(data, self.0.pop_front().expect("unexpected write"));
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn linke_v38_transfers_whole_packets_and_pads_the_tail() {
+        let mut tail = vec![0xff; 512];
+        tail[..4].fill(0x55);
+        let packets = [
+            vec![0xaa; 512],
+            tail,
+            vec![0xaa; 512],
+            vec![0x55; 4],
+            vec![0; 8],
+            vec![],
+        ];
+        let mut probe = WchLink {
+            info: ProbeInfo {
+                major_version: 2,
+                minor_version: 24,
+                variant: WchLinkVariant::ECh32v305,
+            },
+            device: Box::new(Packets(packets.into())),
+        };
+        let mut data = vec![0xaa; 512];
+        data.extend_from_slice(&[0x55; 4]);
+        let size = probe.info.flash_packet_size(RiscvChip::CH32V205);
+        probe.write_data(&data, size).unwrap();
+        assert_eq!(probe.read_data(data.len()).unwrap(), data);
+        // Reject an oversized or empty response to a four-byte read.
+        assert!(matches!(
+            probe.read_data(4),
+            Err(Error::InvalidPayloadLength)
+        ));
+        assert!(matches!(
+            probe.read_data(4),
+            Err(Error::InvalidPayloadLength)
+        ));
+    }
 
     fn attached(index: usize, serial: Option<&str>, serial_selectable: bool) -> AttachedDevice {
         AttachedDevice {

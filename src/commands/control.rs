@@ -4,6 +4,8 @@ use crate::{RiscvChip, probe::WchLinkVariant};
 
 use super::*;
 
+pub(crate) const CH570_CODE_END: u32 = 240 * 1024;
+
 /// GetDeviceVersion (0x0d, 0x01)
 #[derive(Debug)]
 pub struct GetProbeInfo;
@@ -21,6 +23,28 @@ pub struct ProbeInfo {
     pub variant: WchLinkVariant,
 }
 impl ProbeInfo {
+    pub(crate) fn linke_v38_or_newer(&self) -> bool {
+        self.variant == WchLinkVariant::ECh32v305
+            && self.version_code() >= Self::version_code_of(3, 8)
+    }
+
+    /// LinkE v3.8 advances by 512 bytes per packet even for a short OUT,
+    /// on every chip family tested so far. Use this size for both the
+    /// flash algorithm and its data.
+    pub(crate) fn flash_packet_size(&self, chip: RiscvChip) -> usize {
+        if self.linke_v38_or_newer() {
+            512
+        } else {
+            chip.data_packet_size()
+        }
+    }
+
+    /// On CH570/CH572, the LinkE bulk reader maps erased 0xf3f9bda9
+    /// words and real 0xffffffff words to the same value.
+    pub(crate) fn needs_dmi_read(&self, chip: RiscvChip, address: u32) -> bool {
+        chip == RiscvChip::CH570 && address < CH570_CODE_END && self.linke_v38_or_newer()
+    }
+
     /// The raw `major.minor` bytes as reported by the probe.
     ///
     /// Prefer [`ProbeInfo::version_code`] for comparisons and
@@ -284,6 +308,43 @@ mod tests {
             minor_version: minor,
             variant: WchLinkVariant::ECh32v305,
         }
+    }
+
+    #[test]
+    fn linke_v38_packet_size_applies_to_every_family() {
+        for &chip in <RiscvChip as clap::ValueEnum>::value_variants() {
+            let default = chip.data_packet_size();
+            assert_eq!(info(2, 23).flash_packet_size(chip), default);
+            assert_eq!(info(3, 7).flash_packet_size(chip), default);
+            assert_eq!(info(2, 24).flash_packet_size(chip), 512);
+            assert_eq!(info(3, 8).flash_packet_size(chip), 512);
+            assert_eq!(info(3, 9).flash_packet_size(chip), 512);
+            let mut other = info(3, 8);
+            other.variant = WchLinkVariant::WCh32v208;
+            assert_eq!(other.flash_packet_size(chip), default);
+        }
+    }
+
+    #[test]
+    fn ch572_and_ch587_select_their_probe_family() {
+        for (name, family) in [("CH572", RiscvChip::CH570), ("CH587", RiscvChip::CH586)] {
+            assert_eq!(
+                <RiscvChip as clap::ValueEnum>::from_str(name, false).unwrap(),
+                family
+            );
+        }
+    }
+
+    #[test]
+    fn ch570_dmi_read_only_for_affected_code_flash() {
+        let family = RiscvChip::CH570;
+        assert!(info(2, 24).needs_dmi_read(family, 0));
+        assert!(info(3, 8).needs_dmi_read(family, 0x3bffc));
+        assert!(!info(3, 8).needs_dmi_read(family, 0x3c000));
+        assert!(!info(3, 8).needs_dmi_read(family, 0x20000000));
+        assert!(!info(3, 7).needs_dmi_read(family, 0));
+        assert!(!info(3, 8).needs_dmi_read(RiscvChip::CH57X, 0));
+        assert!(!info(3, 8).needs_dmi_read(RiscvChip::CH32V205, 0));
     }
 
     #[test]

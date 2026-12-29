@@ -322,17 +322,13 @@ fn run_command(sess: &mut ProbeSession, command: Commands, will_detach: &mut boo
             length,
             filename,
         } => {
-            log::info!(
-                "Read memory from 0x{:08x} to 0x{:08x}",
-                address,
-                address + length
-            );
+            log::info!("Requesting {length} bytes at 0x{address:08x}");
 
             let out = sess.read_memory(address, length)?;
 
             if let Some(fname) = filename {
                 std::fs::write(&fname, &out)?;
-                log::info!("{} bytes written to file {}", length, &fname);
+                log::info!("{} bytes written to file {}", out.len(), &fname);
             } else {
                 println!(
                     "{}",

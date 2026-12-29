@@ -4,7 +4,7 @@
 /// - RISC-V QingKeV2 Microprocessor Debug Manual.
 /// - RISC-V Debug Specification 0.13.2
 use crate::{
-    commands::DmiOp,
+    commands::{DmiOp, control::CH570_CODE_END},
     error::{AbstractcsCmdErr, Error, Result},
     operations::ProbeSession,
     probe::WchLink,
@@ -312,6 +312,41 @@ impl ProbeSession {
             }
             thread::sleep(Duration::from_millis(1));
         }
+    }
+
+    /// Preserve the scratch registers used by read_mem32 before the CLI
+    /// detaches and resumes execution. As for bulk reads, round the byte
+    /// count up to a word, including for an unaligned starting address.
+    pub(crate) fn read_ch570_code(&mut self, addr: u32, len: u32) -> Result<Vec<u8>> {
+        const X5: u16 = 0x1005;
+        const X6: u16 = 0x1006;
+        if len == 0 {
+            return Ok(Vec::new());
+        }
+        let available = CH570_CODE_END.saturating_sub(addr) & !3;
+        if len > available {
+            return Err(Error::Custom("Read exceeds CH570/CH572 CodeFlash".into()));
+        }
+        let len = len.next_multiple_of(4);
+        let offset = addr % 4;
+        log::info!("Reading CH570/CH572 CodeFlash through DMI");
+        self.ensure_mcu_halt()?;
+        let x5 = self.read_reg(X5)?;
+        let x6 = self.read_reg(X6)?;
+        let data = self.read_memory_by_dmi(addr - offset, (offset + len).next_multiple_of(4));
+        // Attempt both restores even if the read or the first restore failed.
+        let restore_x5 = self
+            .clear_abstractcs_cmderr()
+            .and_then(|_| self.write_reg(X5, x5));
+        let restore_x6 = self
+            .clear_abstractcs_cmderr()
+            .and_then(|_| self.write_reg(X6, x6));
+        restore_x5?;
+        restore_x6?;
+        let mut data = data?;
+        data.drain(..offset as usize);
+        data.truncate(len as usize);
+        Ok(data)
     }
 
     // The same as read_memory, but use DMI
