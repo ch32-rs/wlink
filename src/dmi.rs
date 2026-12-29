@@ -240,6 +240,7 @@ impl ProbeSession {
         }
 
         self.probe.dmi_write(0x17, 0x00221006)?; // data0 <- x6
+        let abstractcs: Abstractcs = self.probe.read_dmi_reg()?;
         if abstractcs.busy() {
             return Err(Error::AbstractCommandError(AbstractcsCmdErr::Busy)); //resue busy
         }
