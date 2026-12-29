@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-5c054cf8.js";
+            window.path_to_searchindex_js = "../searchindex-e2c99d8f.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-ecefeea2.js"></script>
@@ -284,13 +284,16 @@ length and surfaces <code>Error::Protocol(reason, response_bytes)</code>.</p>
 <li><strong>Bulk output</strong>: the flash algorithm blob for the chip family, then firmware
 data split into <code>write_pack_size</code> chunks, each padded with <code>0xff</code> to
 <code>data_packet_size</code> (see <code>WchLink::write_data_with_progress</code>).</li>
-<li><strong>Bulk input</strong>: <code>read_data(n)</code> accumulates 64-byte bulk reads until <code>n</code>
+<li><strong>Bulk input</strong>: <code>read_data(n)</code> accumulates bulk reads until <code>n</code>
 bytes are collected. During a fast-program cycle, each written chunk is
 followed by a 4-byte acknowledgement on <code>0x82</code>; wlink checks that the last
-byte is <code>0x04</code> (observed <code>41 01 01 04</code>).</li>
+byte is <code>0x04</code>. On LinkE v3.8 and later, which take
+<a href="usb-transport.html#endpoints">512-byte packets</a>, wlink checks the full
+<code>41 01 01 04</code> acknowledgement.</li>
 </ul>
-<p><code>ProbeSession::read_memory</code> reverses each 4-byte word of the returned memory
-buffer to compensate for the probe’s word order.</p>
+<p>For bulk reads, <code>ProbeSession::read_memory</code> reverses each 4-byte word to
+compensate for the probe’s word order. <a href="flows.html#memory-read">CH570/CH572 CodeFlash reads</a>
+on LinkE v3.8 and later use DMI instead.</p>
 
                     </main>
 

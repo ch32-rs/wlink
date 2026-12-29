@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-5c054cf8.js";
+            window.path_to_searchindex_js = "../searchindex-e2c99d8f.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-ecefeea2.js"></script>
@@ -291,7 +291,7 @@ sent over the data endpoint after <code>0x02 / 0x05 Program::WriteFlashOP</code>
 opaque byte arrays selected by <code>RiscvChip::get_flash_op</code>, for example
 <code>CH32V307: [u8; 446]</code>, <code>CH32V003: [u8; 498]</code>, <code>CH32H417: [u8; 618]</code>,
 <code>CH564: [u8; 1532]</code>. Some families have an <code>_ALT</code> variant. Packet and write
-chunk sizes come from <code>RiscvChip::data_packet_size</code> and
+chunk sizes come from <code>ProbeInfo::flash_packet_size</code> in <code>src/commands/control.rs</code> and
 <code>RiscvChip::write_pack_size</code> in <code>src/lib.rs</code>.</p>
 <h2 id="debug-interface-keys"><a class="header" href="#debug-interface-keys">Debug interface keys</a></h2>
 <div class="table-wrapper">

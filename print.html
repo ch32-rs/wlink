@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-5c054cf8.js";
+            window.path_to_searchindex_js = "searchindex-e2c99d8f.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-ecefeea2.js"></script>
@@ -363,13 +363,17 @@ the README to open the probe.</p>
 </tbody>
 </table>
 </div>
-<p>Command reads use a 64-byte buffer; a single bulk read is treated as one
-response frame. Data-endpoint transfers are streams, not frames: wlink loops
-over 64-byte bulk reads until the requested byte count is reached, and pads the
-final written chunk with <code>0xff</code> to the family’s data packet size.</p>
-<p>The <code>nusb</code> backend stores a 5-second default in <code>NusbDevice::timeout</code>; the
-current bulk read/write calls do not apply it and rely on nusb’s own blocking
-behaviour.</p>
+<p>Command reads use a 64-byte buffer. Data reads on WCH-LinkE v3.8 and later
+allow a full 512-byte packet. Older firmware and other probes use 64 bytes.
+The nusb backend creates a reader for each call. Its internal buffer rounds
+up to the endpoint packet size, so copying only 64 bytes from a longer
+packet would discard the remaining bytes when the reader is dropped.
+Blocking nusb reads use the configured timeout (5 seconds by default).</p>
+<p>On WCH-LinkE v3.8 and later, wlink sends the flash algorithm and firmware
+in 512-byte packets for every chip family. With shorter packets on v3.8,
+only the first one landed correctly in flash, often with success reported.
+Each write block gets one acknowledgement. Only the last packet of a block
+needs padding with <code>0xff</code>.</p>
 <h2 id="windows-driver-backends"><a class="header" href="#windows-driver-backends">Windows driver backends</a></h2>
 <p>On Windows, wlink tries these backends in order and uses the first one that can
 open a probe with the requested VID/PID:</p>
@@ -580,13 +584,16 @@ length and surfaces <code>Error::Protocol(reason, response_bytes)</code>.</p>
 <li><strong>Bulk output</strong>: the flash algorithm blob for the chip family, then firmware
 data split into <code>write_pack_size</code> chunks, each padded with <code>0xff</code> to
 <code>data_packet_size</code> (see <code>WchLink::write_data_with_progress</code>).</li>
-<li><strong>Bulk input</strong>: <code>read_data(n)</code> accumulates 64-byte bulk reads until <code>n</code>
+<li><strong>Bulk input</strong>: <code>read_data(n)</code> accumulates bulk reads until <code>n</code>
 bytes are collected. During a fast-program cycle, each written chunk is
 followed by a 4-byte acknowledgement on <code>0x82</code>; wlink checks that the last
-byte is <code>0x04</code> (observed <code>41 01 01 04</code>).</li>
+byte is <code>0x04</code>. On LinkE v3.8 and later, which take
+<a href="#endpoints">512-byte packets</a>, wlink checks the full
+<code>41 01 01 04</code> acknowledgement.</li>
 </ul>
-<p><code>ProbeSession::read_memory</code> reverses each 4-byte word of the returned memory
-buffer to compensate for the probe’s word order.</p>
+<p>For bulk reads, <code>ProbeSession::read_memory</code> reverses each 4-byte word to
+compensate for the probe’s word order. <a href="#memory-read">CH570/CH572 CodeFlash reads</a>
+on LinkE v3.8 and later use DMI instead.</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="command-reference"><a class="header" href="#command-reference">Command Reference</a></h1>
 <p><code>CMD</code> is byte 1 of a request frame (see <a href="#frame-format">Frame Format</a>). All
@@ -1109,15 +1116,23 @@ probe firmware mass-erases the option-byte page, destroying USER/Data/WRPR.</p>
                      (observed 41 01 01 04)
  8  0x02 / 0x08 Program::End
 </code></pre>
-<p><code>data_packet_size</code> and <code>write_pack_size</code> are per-family; see
-<code>RiscvChip::data_packet_size</code> / <code>write_pack_size</code> in <code>src/lib.rs</code>.</p>
+<p>On LinkE v3.8 and later, <code>ProbeInfo::flash_packet_size</code> selects
+<a href="#endpoints">512-byte packets</a> for every chip family.
+For these transfers wlink checks all four acknowledgement bytes. The block
+size still comes from <code>RiscvChip::write_pack_size</code> in <code>src/lib.rs</code>.</p>
 <h2 id="memory-read"><a class="header" href="#memory-read">Memory read</a></h2>
-<p><code>ProbeSession::read_memory(address, length)</code>:</p>
+<p>On LinkE v3.8 and later, <code>ProbeSession::read_memory</code> uses <a href="#dmi-and-the-debug-module">DMI</a>
+for CH570/CH572 CodeFlash (family <code>0x8b</code>, addresses below <code>0x3c000</code>).
+The bulk reader returns the same value for erased words (<code>0xf3f9bda9</code>)
+and programmed <code>0xffffffff</code> words. The DMI path saves and restores
+<code>x5</code> and <code>x6</code>, rounds the requested length up to a multiple of four
+and rejects reads that would cross the end of CodeFlash.</p>
+<p>For other reads, <code>ProbeSession::read_memory</code> uses the bulk endpoints.</p>
 <ol>
 <li>Round <code>length</code> up to a multiple of 4.</li>
 <li><code>0x03 SetReadMemoryRegion(address, len)</code>.</li>
 <li><code>0x02 / 0x0c Program::ReadMemory</code>.</li>
-<li><code>0x82</code> data endpoint: read <code>len</code> bytes in 64-byte bulk chunks.</li>
+<li><code>0x82</code> data endpoint: read <code>len</code> bytes in <a href="#endpoints">bulk packets</a>.</li>
 <li>Reverse each 4-byte word to fix the probe’s word order.</li>
 </ol>
 <p>A leading <code>A9 BD F9 F3</code> sequence indicates a read from an invalid location or
@@ -1371,7 +1386,7 @@ sent over the data endpoint after <code>0x02 / 0x05 Program::WriteFlashOP</code>
 opaque byte arrays selected by <code>RiscvChip::get_flash_op</code>, for example
 <code>CH32V307: [u8; 446]</code>, <code>CH32V003: [u8; 498]</code>, <code>CH32H417: [u8; 618]</code>,
 <code>CH564: [u8; 1532]</code>. Some families have an <code>_ALT</code> variant. Packet and write
-chunk sizes come from <code>RiscvChip::data_packet_size</code> and
+chunk sizes come from <code>ProbeInfo::flash_packet_size</code> in <code>src/commands/control.rs</code> and
 <code>RiscvChip::write_pack_size</code> in <code>src/lib.rs</code>.</p>
 <h2 id="debug-interface-keys"><a class="header" href="#debug-interface-keys">Debug interface keys</a></h2>
 <div class="table-wrapper">

@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-5c054cf8.js";
+            window.path_to_searchindex_js = "../searchindex-e2c99d8f.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-ecefeea2.js"></script>
@@ -256,15 +256,23 @@ probe firmware mass-erases the option-byte page, destroying USER/Data/WRPR.</p>
                      (observed 41 01 01 04)
  8  0x02 / 0x08 Program::End
 </code></pre>
-<p><code>data_packet_size</code> and <code>write_pack_size</code> are per-family; see
-<code>RiscvChip::data_packet_size</code> / <code>write_pack_size</code> in <code>src/lib.rs</code>.</p>
+<p>On LinkE v3.8 and later, <code>ProbeInfo::flash_packet_size</code> selects
+<a href="usb-transport.html#endpoints">512-byte packets</a> for every chip family.
+For these transfers wlink checks all four acknowledgement bytes. The block
+size still comes from <code>RiscvChip::write_pack_size</code> in <code>src/lib.rs</code>.</p>
 <h2 id="memory-read"><a class="header" href="#memory-read">Memory read</a></h2>
-<p><code>ProbeSession::read_memory(address, length)</code>:</p>
+<p>On LinkE v3.8 and later, <code>ProbeSession::read_memory</code> uses <a href="dmi.html">DMI</a>
+for CH570/CH572 CodeFlash (family <code>0x8b</code>, addresses below <code>0x3c000</code>).
+The bulk reader returns the same value for erased words (<code>0xf3f9bda9</code>)
+and programmed <code>0xffffffff</code> words. The DMI path saves and restores
+<code>x5</code> and <code>x6</code>, rounds the requested length up to a multiple of four
+and rejects reads that would cross the end of CodeFlash.</p>
+<p>For other reads, <code>ProbeSession::read_memory</code> uses the bulk endpoints.</p>
 <ol>
 <li>Round <code>length</code> up to a multiple of 4.</li>
 <li><code>0x03 SetReadMemoryRegion(address, len)</code>.</li>
 <li><code>0x02 / 0x0c Program::ReadMemory</code>.</li>
-<li><code>0x82</code> data endpoint: read <code>len</code> bytes in 64-byte bulk chunks.</li>
+<li><code>0x82</code> data endpoint: read <code>len</code> bytes in <a href="usb-transport.html#endpoints">bulk packets</a>.</li>
 <li>Reverse each 4-byte word to fix the probe’s word order.</li>
 </ol>
 <p>A leading <code>A9 BD F9 F3</code> sequence indicates a read from an invalid location or
