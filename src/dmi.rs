@@ -4,7 +4,7 @@
 /// - RISC-V QingKeV2 Microprocessor Debug Manual.
 /// - RISC-V Debug Specification 0.13.2
 use crate::{
-    commands::{DmiOp, control::CH570_CODE_END},
+    commands::DmiOp,
     error::{AbstractcsCmdErr, Error, Result},
     operations::ProbeSession,
     probe::WchLink,
@@ -72,6 +72,9 @@ impl DebugModuleInterface for WchLink {
         Ok(())
     }
 }
+
+/// End of CH570/CH572 CodeFlash (240 KiB).
+pub(crate) const CH570_CODE_END: u32 = 240 * 1024;
 
 /// Aligned DMI window for a CH570/CH572 CodeFlash read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -1,10 +1,8 @@
 //! Probe control commands. COMMAND_ID = 0x0d
 
-use crate::{RiscvChip, probe::WchLinkVariant};
+use crate::{RiscvChip, dmi::CH570_CODE_END, probe::WchLinkVariant};
 
 use super::*;
-
-pub(crate) const CH570_CODE_END: u32 = 240 * 1024;
 
 /// GetDeviceVersion (0x0d, 0x01)
 #[derive(Debug)]
