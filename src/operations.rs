@@ -19,8 +19,17 @@ pub struct ProbeSession {
 impl ProbeSession {
     /// Attach probe to target chip, start a probe session
     pub fn attach(probe: WchLink, expected_chip: Option<RiscvChip>, speed: Speed) -> Result<Self> {
-        let mut probe = probe;
+        Self::attach_with_cleanup(probe, expected_chip, speed, true)
+    }
 
+    /// Set detach_on_error to false to preserve a halted target even when
+    /// chip validation or post-init fails after AttachChip.
+    pub fn attach_with_cleanup(
+        mut probe: WchLink,
+        expected_chip: Option<RiscvChip>,
+        speed: Speed,
+        detach_on_error: bool,
+    ) -> Result<Self> {
         let chip = expected_chip.unwrap_or(RiscvChip::CH32V103);
 
         if !probe.info.variant.support_chip(chip) {
@@ -80,18 +89,19 @@ impl ProbeSession {
             );
         }
 
-        // Errors raised after a successful AttachChip leave the probe with an
-        // open session; detach before propagating, or the next attach may be
-        // refused with error 0x55.
+        // Normally close a partially opened session to avoid error 0x55 on
+        // the next attach. OptEnd may resume a previously halted target.
         if let Err(e) = Self::finish_attach(&mut probe, chip_info.chip_family, expected_chip, speed)
         {
-            log::trace!("Detach chip");
-            if let Err(detach_err) = probe.send_command(commands::control::OptEnd) {
+            if detach_on_error
+                && let Err(detach_err) = probe.send_command(commands::control::OptEnd)
+            {
                 log::warn!("Detach also failed: {detach_err}");
             }
             return Err(e);
         }
 
+        probe.attached_chip_id = chip_info.chip_id;
         Ok(ProbeSession {
             probe,
             chip_family: chip_info.chip_family,
@@ -130,13 +140,17 @@ impl ProbeSession {
     pub fn detach_chip(&mut self) -> Result<()> {
         log::trace!("Detach chip");
         self.probe.send_command(commands::control::OptEnd)?;
+        self.probe.attached_chip_id = 0;
         Ok(())
     }
 
     fn reattach_chip(&mut self) -> Result<()> {
         log::debug!("Reattach chip");
         self.detach_chip()?;
-        let _ = self.probe.send_command(commands::control::AttachChip)?;
+        self.probe.attached_chip_id = self
+            .probe
+            .send_command(commands::control::AttachChip)?
+            .chip_id;
         Ok(())
     }
 
@@ -357,10 +371,18 @@ impl ProbeSession {
         Ok(())
     }
 
-    /// Read a continuous memory region, require MCU to be halted
+    /// Read a continuous memory region. DMI SRAM reads temporarily halt a running hart.
     pub fn read_memory(&mut self, address: u32, length: u32) -> Result<Vec<u8>> {
-        if self.probe.info.needs_dmi_read(self.chip_family, address) {
-            return self.read_ch570_code(address, length);
+        if let Some(mut region) = self.probe.info.dmi_read_region(self.chip_family, address) {
+            // CH584 shares family 0x4b with CH585 but only has 96 KiB.
+            // Reject excess bytes instead of falling back to aliased bulk data.
+            if self.chip_family == RiscvChip::CH585
+                && self.probe.attached_chip_id >> 24 == 0x84
+                && let crate::dmi::DmiRegion::Sram(range) = &mut region
+            {
+                range.end = range.start + 96 * 1024;
+            }
+            return self.read_dmi_region(region, address, length);
         }
         let mut length = length;
         if length % 4 != 0 {

@@ -37,7 +37,8 @@ Example — read `DMSTATUS` (`0x11`):
 
 `dmi_read` polls on busy (up to 100 retries with 10 ms sleeps) and raises
 `Error::NotAttached` when it sees `op == 0x03 && data == 0xffffffff &&
-addr == 0x7d`.
+addr == 0x7d`. `dmi_write` checks the same status codes and reports busy
+immediately. Replaying a write could execute the program buffer twice.
 
 ## DMI register addresses
 
@@ -97,8 +98,9 @@ KEY2 = 0xCDEF89AB
 `dmi_read`, `dmi_write` and typed register helpers. `ProbeSession` builds on
 them for:
 
-- `ensure_mcu_halt` / `ensure_mcu_resume` — write `0x80000001` to `DMCONTROL`
-  (`0x10`) and poll `DMSTATUS`;
+- `ensure_mcu_halt` and `ensure_mcu_resume` request a state change via
+  `DMCONTROL` and poll `DMSTATUS` for consistent all/any status bits.
+  Both release the request on completion or timeout.
 - register and memory inspection via abstract commands and the program buffer;
 - `dump_regs`, `dump_core_csrs`, `dump_pmp_csrs`, `dump_dmi`.
 

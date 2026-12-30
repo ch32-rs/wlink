@@ -168,6 +168,17 @@ bitfield! {
     pub authenticated, _: 7;
     pub version, _: 3, 0;
 }
+impl Dmstatus {
+    /// Require consistent summary bits before changing the hart state.
+    pub fn is_halted(&self) -> bool {
+        self.allhalted() && self.anyhalted() && !self.allrunning() && !self.anyrunning()
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.allrunning() && self.anyrunning() && !self.allhalted() && !self.anyhalted()
+    }
+}
+
 impl From<u32> for Dmstatus {
     fn from(value: u32) -> Self {
         Self(value)

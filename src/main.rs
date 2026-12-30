@@ -25,7 +25,7 @@ struct Cli {
     #[command(flatten)]
     verbose: Verbosity<InfoLevel>,
 
-    /// Detach chip after operation
+    /// Skip detach after the operation (detach can resume a halted target)
     #[arg(long, global = true, default_value = "false")]
     no_detach: bool,
 
@@ -288,8 +288,14 @@ fn main() -> Result<()> {
             }
         }
         Some(command) => {
-            let probe = WchLink::open_nth(device)?;
-            let mut sess = ProbeSession::attach(probe, cli.chip, cli.speed)?;
+            let mut probe = WchLink::open_nth(device)?;
+            // AttachChip itself can halt the hart. A previous "wlink halt"
+            // leaves a live debug session which OptEnd would otherwise resume.
+            if will_detach && preserve_dump_halt(&command, cli.chip, &mut probe) {
+                will_detach = false;
+            }
+            let mut sess =
+                ProbeSession::attach_with_cleanup(probe, cli.chip, cli.speed, will_detach)?;
 
             // Run the command first, then always detach when required, even
             // when it failed: skipping OptEnd leaves the probe in a state
@@ -312,6 +318,31 @@ fn main() -> Result<()> {
     Ok(())
 }
 
+fn preserve_dump_halt(
+    command: &Commands,
+    chip: Option<RiscvChip>,
+    probe: &mut impl DebugModuleInterface,
+) -> bool {
+    // Auto-detection must reach AttachChip without any prior DMI traffic.
+    let (Commands::Dump { address, .. }, Some(chip)) = (command, chip) else {
+        return false;
+    };
+    if !chip
+        .dmi_sram_range()
+        .is_some_and(|range| range.contains(address))
+    {
+        return false;
+    }
+    match probe.read_dmi_reg::<regs::Dmstatus>() {
+        Ok(status) => status.is_halted(),
+        // This is only a hint. Many probes cannot serve DMI until attached.
+        Err(e) => {
+            log::debug!("Pre-attach DMSTATUS unavailable: {e}");
+            false
+        }
+    }
+}
+
 fn run_command(sess: &mut ProbeSession, command: Commands, will_detach: &mut bool) -> Result<()> {
     match command {
         Commands::Dev {} => {
@@ -324,7 +355,11 @@ fn run_command(sess: &mut ProbeSession, command: Commands, will_detach: &mut boo
         } => {
             log::info!("Requesting {length} bytes at 0x{address:08x}");
 
-            let out = sess.read_memory(address, length)?;
+            let out = sess.read_memory(address, length).inspect_err(|e| {
+                if matches!(e, wlink::Error::RegisterRestore(..)) {
+                    *will_detach = false;
+                }
+            })?;
 
             if let Some(fname) = filename {
                 std::fs::write(&fname, &out)?;
@@ -545,6 +580,63 @@ pub fn parse_number(s: &str) -> std::result::Result<u32, String> {
 mod tests {
     use super::*;
     use clap::Parser;
+
+    #[test]
+    fn sram_dump_checks_for_a_previous_halt_before_attach() {
+        struct PriorStatus(Option<wlink::Result<u32>>);
+        impl DebugModuleInterface for PriorStatus {
+            fn dmi_read(&mut self, reg: u8) -> wlink::Result<u32> {
+                assert_eq!(reg, regs::DMSTATUS);
+                self.0.take().expect("unexpected pre-attach DMI read")
+            }
+            fn dmi_nop(&mut self) -> wlink::Result<()> {
+                unreachable!()
+            }
+            fn dmi_write(&mut self, _: u8, _: u32) -> wlink::Result<()> {
+                unreachable!()
+            }
+        }
+
+        for (name, address) in [
+            ("CH582", "0x20007000"),
+            ("CH583", "0x20007000"),
+            ("CH585", "0x2001fffc"),
+            ("CH592", "0x200067fc"),
+            ("CH59X", "0x20000000"),
+        ] {
+            let cli = Cli::try_parse_from(["wlink", "--chip", name, "dump", address, "4"]).unwrap();
+            let dump = cli.command.unwrap();
+            let check =
+                |status| preserve_dump_halt(&dump, cli.chip, &mut PriorStatus(Some(status)));
+            assert!(check(Ok(0x300)));
+            for bits in [0, 0x100, 0x200, 0xc00, 0xf00] {
+                assert!(!check(Ok(bits)));
+            }
+            for e in [
+                wlink::Error::NotAttached,
+                wlink::Error::Timeout,
+                wlink::Error::Busy,
+                wlink::Error::DmiFailed,
+                wlink::Error::Protocol(0x55, vec![]),
+                wlink::Error::Driver,
+            ] {
+                assert!(!check(Err(e)));
+            }
+            assert!(!preserve_dump_halt(&dump, None, &mut PriorStatus(None)));
+            assert!(!preserve_dump_halt(
+                &dump,
+                Some(RiscvChip::CH57X),
+                &mut PriorStatus(None)
+            ));
+        }
+        let flash =
+            Cli::try_parse_from(["wlink", "--chip", "CH582", "dump", "0x7000", "16"]).unwrap();
+        assert!(!preserve_dump_halt(
+            &flash.command.unwrap(),
+            flash.chip,
+            &mut PriorStatus(None)
+        ));
+    }
 
     #[test]
     fn erase_by_power_off_accepts_a_probe_rs_selector() {

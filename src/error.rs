@@ -45,6 +45,8 @@ pub enum Error {
     Busy,
     #[error("DMI Status Failed")]
     DmiFailed,
+    #[error("Could not restore DMI scratch registers. Keep the target halted: {0}")]
+    RegisterRestore(#[source] Box<Error>),
     #[error("Operation timeout")]
     Timeout,
     #[error("Serial port error: {0}")]

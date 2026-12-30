@@ -403,6 +403,18 @@ pub struct DmiOpResponse {
     pub op: u8,
 }
 impl DmiOpResponse {
+    pub(crate) fn checked_data(&self) -> Result<u32> {
+        if self.is_success() {
+            Ok(self.data)
+        } else if self.is_busy() && self.data == u32::MAX && self.addr == 0x7d {
+            Err(Error::NotAttached)
+        } else if self.is_busy() {
+            Err(Error::Busy)
+        } else {
+            Err(Error::DmiFailed)
+        }
+    }
+
     pub fn is_busy(&self) -> bool {
         self.op == 0x03
     }
