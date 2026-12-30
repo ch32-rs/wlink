@@ -46,43 +46,34 @@ impl DebugModuleInterface for WchLink {
     }
 
     fn dmi_read(&mut self, reg: u8) -> Result<u32> {
-        let mut n = 0;
+        let mut retries = 100;
         loop {
-            let resp = self.send_command(DmiOp::read(reg))?;
-            if resp.op == 0x03 && resp.data == 0xffffffff && resp.addr == 0x7d {
-                // special code for NotAttached
-                return Err(Error::NotAttached);
-            }
-            if resp.is_success() {
-                return Ok(resp.data);
-            } else if n > 100 {
-                return Err(Error::Timeout);
-            } else if resp.is_busy() {
-                log::warn!("dmi_read: busy, retrying");
-                thread::sleep(Duration::from_millis(10));
-                n += 1;
-            } else {
-                return Err(Error::DmiFailed);
+            match self.send_command(DmiOp::read(reg))?.checked_data() {
+                Err(Error::Busy) if retries > 0 => {
+                    retries -= 1;
+                    thread::sleep(Duration::from_millis(10));
+                }
+                Err(Error::Busy) => return Err(Error::Timeout),
+                result => return result,
             }
         }
     }
 
     fn dmi_write(&mut self, reg: u8, value: u32) -> Result<()> {
-        self.send_command(DmiOp::write(reg, value))?;
+        // A write may execute a program buffer. Do not replay it on busy.
+        self.send_command(DmiOp::write(reg, value))?
+            .checked_data()?;
         Ok(())
     }
 }
 
-/// SRAM address range shared by the CH582 and CH583.
-pub const CH582_SRAM: std::ops::Range<u32> = 0x2000_0000..0x2000_8000;
-
 /// End of CH570/CH572 CodeFlash (240 KiB).
 pub(crate) const CH570_CODE_END: u32 = 240 * 1024;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum DmiRegion {
     Ch570Code,
-    Ch582Sram,
+    Sram(std::ops::Range<u32>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,13 +87,13 @@ struct ReadWindow {
 impl DmiRegion {
     /// Keep dump's word-rounded length even when the start is unaligned.
     /// Bound both the returned bytes and the aligned lw instructions.
-    fn window(self, addr: u32, len: u32) -> Result<Option<ReadWindow>> {
+    fn window(&self, addr: u32, len: u32) -> Result<Option<ReadWindow>> {
         if len == 0 {
             return Ok(None);
         }
         let (range, name) = match self {
             Self::Ch570Code => (0..CH570_CODE_END, "CH570/CH572 CodeFlash"),
-            Self::Ch582Sram => (CH582_SRAM, "CH582/CH583 SRAM"),
+            Self::Sram(range) => (range.clone(), "SRAM"),
         };
         if !range.contains(&addr) || len > ((range.end - addr) & !3) {
             return Err(Error::Custom(format!("Read exceeds {name}")));
@@ -133,51 +124,48 @@ impl ProbeSession {
     }
 
     pub fn ensure_mcu_halt(&mut self) -> Result<()> {
-        let dmstatus = self.probe.read_dmi_reg::<Dmstatus>()?;
-        if dmstatus.allhalted() && dmstatus.anyhalted() {
-            log::trace!("Already halted, nop");
-        } else {
-            loop {
-                // Initiate a halt request
-                self.probe.dmi_write(0x10, 0x80000001)?;
-                let dmstatus = self.probe.read_dmi_reg::<Dmstatus>()?;
-                if dmstatus.anyhalted() && dmstatus.allhalted() {
-                    break;
-                } else {
-                    log::warn!("Not halt, try send");
-                    thread::sleep(Duration::from_millis(10));
-                }
-            }
+        if self.probe.read_dmi_reg::<Dmstatus>()?.is_halted() {
+            return self.probe.dmi_write(regs::DMCONTROL, 1);
         }
+        self.request_halt()
+    }
 
-        // Clear the halt request bit.
-        self.probe.dmi_write(0x10, 0x00000001)?;
-        Ok(())
+    fn request_halt(&mut self) -> Result<()> {
+        let result = (|| {
+            for _ in 0..100 {
+                self.probe.dmi_write(regs::DMCONTROL, 0x80000001)?;
+                if self.probe.read_dmi_reg::<Dmstatus>()?.is_halted() {
+                    return Ok(());
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+            Err(Error::Timeout)
+        })();
+        // Always release haltreq, including on timeout or a transport error.
+        result.and(self.probe.dmi_write(regs::DMCONTROL, 1))
     }
 
     // SingleLineExitPauseMode
     pub fn ensure_mcu_resume(&mut self) -> Result<()> {
         self.clear_dmstatus_havereset()?;
-        let dmstatus = self.probe.read_dmi_reg::<Dmstatus>()?;
-        if dmstatus.allrunning() && dmstatus.anyrunning() {
-            log::debug!("Already running, nop");
+        if self.probe.read_dmi_reg::<Dmstatus>()?.is_running() {
             return Ok(());
         }
 
-        self.probe.send_command(DmiOp::write(0x10, 0x80000001))?;
-        self.probe.send_command(DmiOp::write(0x10, 0x80000001))?;
-        self.probe.send_command(DmiOp::write(0x10, 0x00000001))?;
-        // Initiate a resume request
-        self.probe.send_command(DmiOp::write(0x10, 0x40000001))?;
-
-        let dmstatus = self.probe.read_dmi_reg::<Dmstatus>()?;
-        if dmstatus.allresumeack() && dmstatus.anyresumeack() {
-            log::debug!("Resumed");
-            Ok(())
-        } else {
-            log::warn!("Resume fails");
-            Ok(())
-        }
+        let result = (|| {
+            // WCH's exit sequence pulses haltreq twice before resumereq.
+            for value in [0x80000001, 0x80000001, 1, 0x40000001] {
+                self.probe.dmi_write(regs::DMCONTROL, value)?;
+            }
+            for _ in 0..100 {
+                if self.probe.read_dmi_reg::<Dmstatus>()?.is_running() {
+                    return Ok(());
+                }
+                thread::sleep(Duration::from_millis(1));
+            }
+            Err(Error::Timeout)
+        })();
+        result.and(self.probe.dmi_write(regs::DMCONTROL, 1))
     }
 
     pub fn reset_debug_module(&mut self) -> Result<()> {
@@ -222,9 +210,8 @@ impl ProbeSession {
         // self.ensure_mcu_halt()?;
 
         let reg = regno as u32;
-        self.probe.send_command(DmiOp::write(0x04, value))?;
-        self.probe
-            .send_command(DmiOp::write(0x17, 0x00230000 | (reg & 0xFFFF)))?;
+        self.probe.dmi_write(regs::DMDATA0, value)?;
+        self.probe.dmi_write(regs::DMCOMMAND, 0x00230000 | reg)?;
 
         let abstractcs = self.probe.read_dmi_reg::<Abstractcs>()?;
         if abstractcs.busy() {
@@ -376,10 +363,10 @@ impl ProbeSession {
         }
 
         let status = self.probe.read_dmi_reg::<Dmstatus>()?;
-        if status.allhalted() {
+        if status.is_halted() {
             return self.read_halted_window(window);
         }
-        if !status.allrunning() {
+        if !status.is_running() {
             return Err(Error::Custom(
                 "Cannot determine hart state for SRAM read".into(),
             ));
@@ -388,33 +375,20 @@ impl ProbeSession {
         // A library caller may be attached to a running target. Resume only
         // if we interrupted it, including on a failed load.
         let result = self
-            .request_hart_halt(true)
+            .request_halt()
             .and_then(|_| self.read_halted_window(window));
         if matches!(result, Err(Error::RegisterRestore(..))) {
             return result;
         }
-        self.request_hart_halt(false)?;
-        result
-    }
-
-    fn request_hart_halt(&mut self, halt: bool) -> Result<()> {
-        let mut control = Dmcontrol::from(1);
-        control.set_haltreq(halt);
-        control.set_resumereq(!halt);
-        let result = (|| {
-            self.probe.write_dmi_reg(control)?;
-            for _ in 0..100 {
-                let status = self.probe.read_dmi_reg::<Dmstatus>()?;
-                if (halt && status.allhalted()) || (!halt && status.allrunning()) {
-                    return Ok(());
-                }
-                thread::sleep(Duration::from_millis(1));
+        let resume = self.ensure_mcu_resume();
+        match (result, resume) {
+            (Err(read_err), Err(resume_err)) => {
+                log::warn!("Resume also failed: {resume_err}");
+                Err(read_err)
             }
-            Err(Error::Timeout)
-        })();
-        // Release the request even on timeout or a transport error.
-        let clear = self.probe.write_dmi_reg(Dmcontrol::from(1));
-        result.and(clear)
+            (Ok(_), Err(resume_err)) => Err(resume_err),
+            (result, Ok(())) => result,
+        }
     }
 
     /// read_mem32 runs lw x6,0(x5). Never resume with a scratch register
@@ -451,8 +425,13 @@ impl ProbeSession {
     /// Low-level word reads. The caller must halt the hart and preserve x5 and x6.
     /// Use [`ProbeSession::read_memory`] for normal memory dumps.
     pub fn read_memory_by_dmi(&mut self, addr: u32, len: u32) -> Result<Vec<u8>> {
-        if len % 4 != 0 {
-            return Err(Error::Custom("len must be 4 bytes aligned".to_string()));
+        if (addr | len) & 3 != 0 {
+            return Err(Error::Custom(
+                "DMI address and length must be 4-byte aligned".into(),
+            ));
+        }
+        if len != 0 && addr.checked_add(len - 1).is_none() {
+            return Err(Error::Custom("DMI read exceeds the address space".into()));
         }
 
         let mut ret = Vec::with_capacity(len as usize);
@@ -830,7 +809,7 @@ mod tests {
 
     #[test]
     fn ch582_window_stays_within_sram() {
-        let region = DmiRegion::Ch582Sram;
+        let region = DmiRegion::Sram(0x20000000..0x20008000);
         assert_eq!(region.window(0x20000000, 0).unwrap(), None);
         assert_eq!(
             region.window(0x20000000, 32768).unwrap().unwrap().read_len,

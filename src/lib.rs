@@ -122,7 +122,7 @@ impl ValueEnum for RiscvChip {
             RiscvChip::CH585 => Some(PossibleValue::new("CH585")),
             RiscvChip::CH32V003 => Some(PossibleValue::new("CH32V003")),
             RiscvChip::CH8571 => Some(PossibleValue::new("CH8571")),
-            RiscvChip::CH59X => Some(PossibleValue::new("CH59X")),
+            RiscvChip::CH59X => Some(PossibleValue::new("CH59X").aliases(["CH591", "CH592"])),
             RiscvChip::CH643 => Some(PossibleValue::new("CH643")),
             RiscvChip::CH32X035 => Some(PossibleValue::new("CH32X035")),
             RiscvChip::CH32L103 => Some(PossibleValue::new("CH32L103")),
@@ -236,6 +236,17 @@ impl ValueEnum for RiscvChip {
 }
 
 impl RiscvChip {
+    /// Family SRAM window where bulk reads can alias CodeFlash.
+    pub fn dmi_sram_range(self) -> Option<std::ops::Range<u32>> {
+        let kib = match self {
+            Self::CH582 => 32,
+            Self::CH585 => 128,
+            Self::CH59X => 26,
+            _ => return None,
+        };
+        Some(0x2000_0000..0x2000_0000 + kib * 1024)
+    }
+
     /// Support flash protect commands, and info query commands
     pub fn support_flash_protect(&self) -> bool {
         // 1, 6, 5, 9, 0x49, 0x46, 0x86

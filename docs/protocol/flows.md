@@ -88,25 +88,32 @@ size still comes from `RiscvChip::write_pack_size` in `src/lib.rs`.
 
 ## Memory read
 
-`ProbeSession::read_memory` uses [DMI](dmi.md) in two cases.
+The bulk reader can return CodeFlash at the same offset for SRAM requests,
+even with a halted hart. `ProbeSession::read_memory` uses [DMI](dmi.md)
+for these SRAM windows, leaving CodeFlash on the bulk path.
 
-- CH582/CH583 SRAM (family `0x07`, `0x20000000` through `0x20007fff`).
-  On a CH582 with LinkE v3.7 the bulk reader returned CodeFlash at the
-  same offset even with the hart halted. CodeFlash still uses bulk reads.
-- CH570/CH572 CodeFlash (family `0x8b`, addresses below `0x3c000`) on
-  LinkE v3.8 and later. The bulk reader returns the same value for erased
-  words (`0xf3f9bda9`) and programmed `0xffffffff` words.
+| Probe family | Target | SRAM start | Last byte |
+| --- | --- | --- | --- |
+| `0x07` | CH582/CH583 | `0x20000000` | `0x20007fff` |
+| `0x4b` | CH585 | `0x20000000` | `0x2001ffff` |
+| `0x4b` | CH584 identified by chip ID `0x84xxxxxx` | `0x20000000` | `0x20017fff` |
+| `0x0b` | CH591/CH592 | `0x20000000` | `0x200067ff` |
+
+On LinkE v3.8 and later, CH570/CH572 CodeFlash (family `0x8b`, addresses
+below `0x3c000`) also uses DMI. The bulk reader returns the same value for
+erased words (`0xf3f9bda9`) and programmed `0xffffffff` words.
 
 DMI reads round the length up to a multiple of four, use aligned loads,
 and reject reads that cross the region boundary. wlink saves and restores
 `x5` and `x6` and skips detach if it cannot verify both restores.
 
-For SRAM dumps, the CLI checks `DMSTATUS` before `AttachChip` because attaching
-can halt the hart. If an existing session reports a halted CH582, the CLI
-skips `OptEnd` to preserve the halt. When the probe cannot report the prior
-state, the usual detach policy applies. Use `--no-detach` to prevent detach
-in that case. Within an attached session, SRAM reads halt a running hart
-for the duration of the read and then resume it.
+With an explicit `--chip` and an SRAM address in the table, the CLI checks
+`DMSTATUS` before `AttachChip` because attaching can halt the hart. A known
+halt suppresses `OptEnd` even if post-attach validation fails. Auto-detection
+skips this check. If the check fails or is skipped, the usual detach policy
+applies. Pass `--no-detach` to prevent detach when the previous state is
+unknown. Within a session, wlink temporarily halts a running hart for the
+read and attempts to resume it after restoring both scratch registers.
 
 For other reads, `ProbeSession::read_memory` uses the bulk endpoints.
 

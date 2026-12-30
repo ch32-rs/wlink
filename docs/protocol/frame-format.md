@@ -99,5 +99,4 @@ The data endpoints carry no `81/82` header. Two shapes occur:
 
 For bulk reads, `ProbeSession::read_memory` reverses each 4-byte word to
 compensate for the probe's word order. See [Memory read](flows.md#memory-read)
-for the DMI paths used by CH582/CH583 SRAM and by CH570/CH572 CodeFlash
-on LinkE v3.8 and later.
+for the SRAM and CodeFlash regions that use DMI.

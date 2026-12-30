@@ -95,6 +95,7 @@ impl fmt::Display for WchLinkVariant {
 pub struct WchLink {
     pub(crate) device: Box<dyn USBDeviceBackend>,
     pub info: ProbeInfo,
+    pub(crate) attached_chip_id: u32,
 }
 
 /// Whether an attached probe can be flashed right now.
@@ -192,6 +193,7 @@ impl WchLink {
             }
         };
         let mut this = WchLink {
+            attached_chip_id: 0,
             device,
             info: Default::default(),
         };
@@ -499,6 +501,7 @@ mod tests {
             vec![],
         ];
         let mut probe = WchLink {
+            attached_chip_id: 0,
             info: ProbeInfo {
                 major_version: 2,
                 minor_version: 24,
@@ -525,6 +528,7 @@ mod tests {
     #[test]
     fn read_data_uses_backend_max_bulk_packet_size() {
         let mut probe = WchLink {
+            attached_chip_id: 0,
             info: ProbeInfo {
                 major_version: 3,
                 minor_version: 7,
