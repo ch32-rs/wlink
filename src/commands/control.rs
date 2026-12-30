@@ -1,6 +1,10 @@
 //! Probe control commands. COMMAND_ID = 0x0d
 
-use crate::{RiscvChip, dmi::CH570_CODE_END, probe::WchLinkVariant};
+use crate::{
+    RiscvChip,
+    dmi::{CH570_CODE_END, CH582_SRAM, DmiRegion},
+    probe::WchLinkVariant,
+};
 
 use super::*;
 
@@ -48,10 +52,18 @@ impl ProbeInfo {
         }
     }
 
-    /// On CH570/CH572, the LinkE bulk reader maps erased 0xf3f9bda9
-    /// words and real 0xffffffff words to the same value.
-    pub(crate) fn needs_dmi_read(&self, chip: RiscvChip, address: u32) -> bool {
-        chip == RiscvChip::CH570 && address < CH570_CODE_END && self.linke_v38_or_newer()
+    pub(crate) fn dmi_read_region(&self, chip: RiscvChip, address: u32) -> Option<DmiRegion> {
+        match chip {
+            // LinkE v3.7 returns CodeFlash at the same offset for SRAM reads,
+            // even when the hart is halted and the full address was sent.
+            RiscvChip::CH582 if CH582_SRAM.contains(&address) => Some(DmiRegion::Ch582Sram),
+            // The bulk reader maps erased 0xf3f9bda9 and programmed 0xffffffff
+            // words to the same value on CH570/CH572.
+            RiscvChip::CH570 if address < CH570_CODE_END && self.linke_v38_or_newer() => {
+                Some(DmiRegion::Ch570Code)
+            }
+            _ => None,
+        }
     }
 
     /// The raw `major.minor` bytes as reported by the probe.
@@ -371,13 +383,45 @@ mod tests {
     #[test]
     fn ch570_dmi_read_only_for_affected_code_flash() {
         let family = RiscvChip::CH570;
-        assert!(info(2, 24).needs_dmi_read(family, 0));
-        assert!(info(3, 8).needs_dmi_read(family, 0x3bffc));
-        assert!(!info(3, 8).needs_dmi_read(family, 0x3c000));
-        assert!(!info(3, 8).needs_dmi_read(family, 0x20000000));
-        assert!(!info(3, 7).needs_dmi_read(family, 0));
-        assert!(!info(3, 8).needs_dmi_read(RiscvChip::CH57X, 0));
-        assert!(!info(3, 8).needs_dmi_read(RiscvChip::CH32V205, 0));
+        assert_eq!(
+            info(2, 24).dmi_read_region(family, 0),
+            Some(DmiRegion::Ch570Code)
+        );
+        assert_eq!(
+            info(3, 8).dmi_read_region(family, 0x3bffc),
+            Some(DmiRegion::Ch570Code)
+        );
+        assert_eq!(info(3, 8).dmi_read_region(family, 0x3c000), None);
+        assert_eq!(info(3, 8).dmi_read_region(family, 0x20000000), None);
+        assert_eq!(info(3, 7).dmi_read_region(family, 0), None);
+        assert_eq!(info(3, 8).dmi_read_region(RiscvChip::CH57X, 0), None);
+        assert_eq!(info(3, 8).dmi_read_region(RiscvChip::CH32V205, 0), None);
+    }
+
+    #[test]
+    fn ch582_dmi_read_only_for_sram() {
+        for probe in [info(2, 23), info(3, 7), info(3, 8)] {
+            for addr in [0x20000000, 0x20002bb4, 0x200060fc, 0x20007f00, 0x20007fff] {
+                assert_eq!(
+                    probe.dmi_read_region(RiscvChip::CH582, addr),
+                    Some(DmiRegion::Ch582Sram)
+                );
+                for chip in [
+                    RiscvChip::CH32V003,
+                    RiscvChip::CH32V20X,
+                    RiscvChip::CH57X,
+                    RiscvChip::CH570,
+                    RiscvChip::CH585,
+                    RiscvChip::CH586,
+                    RiscvChip::CH59X,
+                ] {
+                    assert_eq!(probe.dmi_read_region(chip, addr), None);
+                }
+            }
+            for addr in [0, 0x2bb4, 0x60fc, 0x1fffffff, 0x20008000, 0x40000000] {
+                assert_eq!(probe.dmi_read_region(RiscvChip::CH582, addr), None);
+            }
+        }
     }
 
     #[test]

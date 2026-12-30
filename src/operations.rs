@@ -357,10 +357,10 @@ impl ProbeSession {
         Ok(())
     }
 
-    /// Read a continuous memory region, require MCU to be halted
+    /// Read a continuous memory region. CH582 SRAM reads temporarily halt a running hart.
     pub fn read_memory(&mut self, address: u32, length: u32) -> Result<Vec<u8>> {
-        if self.probe.info.needs_dmi_read(self.chip_family, address) {
-            return self.read_ch570_code(address, length);
+        if let Some(region) = self.probe.info.dmi_read_region(self.chip_family, address) {
+            return self.read_dmi_region(region, address, length);
         }
         let mut length = length;
         if length % 4 != 0 {

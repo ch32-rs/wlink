@@ -73,37 +73,49 @@ impl DebugModuleInterface for WchLink {
     }
 }
 
+/// SRAM address range shared by the CH582 and CH583.
+pub const CH582_SRAM: std::ops::Range<u32> = 0x2000_0000..0x2000_8000;
+
 /// End of CH570/CH572 CodeFlash (240 KiB).
 pub(crate) const CH570_CODE_END: u32 = 240 * 1024;
 
-/// Aligned DMI window for a CH570/CH572 CodeFlash read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct CodeReadWindow {
+pub(crate) enum DmiRegion {
+    Ch570Code,
+    Ch582Sram,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ReadWindow {
     start: u32,
     read_len: u32,
     skip: usize,
     len: usize,
 }
 
-/// Returns `None` for `len == 0`. As for bulk reads, `len` is rounded up to a
-/// word, including for an unaligned start; the aligned window must end at
-/// or before `CH570_CODE_END`.
-fn ch570_code_read_window(addr: u32, len: u32) -> Result<Option<CodeReadWindow>> {
-    if len == 0 {
-        return Ok(None);
+impl DmiRegion {
+    /// Keep dump's word-rounded length even when the start is unaligned.
+    /// Bound both the returned bytes and the aligned lw instructions.
+    fn window(self, addr: u32, len: u32) -> Result<Option<ReadWindow>> {
+        if len == 0 {
+            return Ok(None);
+        }
+        let (range, name) = match self {
+            Self::Ch570Code => (0..CH570_CODE_END, "CH570/CH572 CodeFlash"),
+            Self::Ch582Sram => (CH582_SRAM, "CH582/CH583 SRAM"),
+        };
+        if !range.contains(&addr) || len > ((range.end - addr) & !3) {
+            return Err(Error::Custom(format!("Read exceeds {name}")));
+        }
+        let len = len.next_multiple_of(4);
+        let offset = addr % 4;
+        Ok(Some(ReadWindow {
+            start: addr - offset,
+            read_len: (offset + len).next_multiple_of(4),
+            skip: offset as usize,
+            len: len as usize,
+        }))
     }
-    let available = CH570_CODE_END.saturating_sub(addr) & !3;
-    if len > available {
-        return Err(Error::Custom("Read exceeds CH570/CH572 CodeFlash".into()));
-    }
-    let len = len.next_multiple_of(4);
-    let offset = addr % 4;
-    Ok(Some(CodeReadWindow {
-        start: addr - offset,
-        read_len: (offset + len).next_multiple_of(4),
-        skip: offset as usize,
-        len: len as usize,
-    }))
 }
 
 impl ProbeSession {
@@ -348,49 +360,96 @@ impl ProbeSession {
         }
     }
 
-    /// Preserve the scratch registers used by read_mem32 before the CLI
-    /// detaches and resumes execution. As for bulk reads, round the byte
-    /// count up to a word, including for an unaligned starting address.
-    pub(crate) fn read_ch570_code(&mut self, addr: u32, len: u32) -> Result<Vec<u8>> {
-        const X5: u16 = 0x1005;
-        const X6: u16 = 0x1006;
-        let Some(window) = ch570_code_read_window(addr, len)? else {
+    pub(crate) fn read_dmi_region(
+        &mut self,
+        region: DmiRegion,
+        addr: u32,
+        len: u32,
+    ) -> Result<Vec<u8>> {
+        let Some(window) = region.window(addr, len)? else {
             return Ok(Vec::new());
         };
-        log::info!("Reading CH570/CH572 CodeFlash through DMI");
-        self.ensure_mcu_halt()?;
+        log::debug!("Reading {region:?} through DMI");
+        if region == DmiRegion::Ch570Code {
+            self.ensure_mcu_halt()?;
+            return self.read_halted_window(window);
+        }
+
+        let status = self.probe.read_dmi_reg::<Dmstatus>()?;
+        if status.allhalted() {
+            return self.read_halted_window(window);
+        }
+        if !status.allrunning() {
+            return Err(Error::Custom(
+                "Cannot determine hart state for SRAM read".into(),
+            ));
+        }
+
+        // A library caller may be attached to a running target. Resume only
+        // if we interrupted it, including on a failed load.
+        let result = self
+            .request_hart_halt(true)
+            .and_then(|_| self.read_halted_window(window));
+        if matches!(result, Err(Error::RegisterRestore(..))) {
+            return result;
+        }
+        self.request_hart_halt(false)?;
+        result
+    }
+
+    fn request_hart_halt(&mut self, halt: bool) -> Result<()> {
+        let mut control = Dmcontrol::from(1);
+        control.set_haltreq(halt);
+        control.set_resumereq(!halt);
+        let result = (|| {
+            self.probe.write_dmi_reg(control)?;
+            for _ in 0..100 {
+                let status = self.probe.read_dmi_reg::<Dmstatus>()?;
+                if (halt && status.allhalted()) || (!halt && status.allrunning()) {
+                    return Ok(());
+                }
+                thread::sleep(Duration::from_millis(1));
+            }
+            Err(Error::Timeout)
+        })();
+        // Release the request even on timeout or a transport error.
+        let clear = self.probe.write_dmi_reg(Dmcontrol::from(1));
+        result.and(clear)
+    }
+
+    /// read_mem32 runs lw x6,0(x5). Never resume with a scratch register
+    /// still holding the address or data from the last load.
+    fn read_halted_window(&mut self, window: ReadWindow) -> Result<Vec<u8>> {
+        const X5: u16 = 0x1005;
+        const X6: u16 = 0x1006;
         let x5 = self.read_reg(X5)?;
         let x6 = self.read_reg(X6)?;
         let data = self.read_memory_by_dmi(window.start, window.read_len);
         // Attempt both restores even if the read or the first restore failed.
-        let restore_x5 = self
-            .clear_abstractcs_cmderr()
-            .and_then(|_| self.write_reg(X5, x5));
-        let restore_x6 = self
-            .clear_abstractcs_cmderr()
-            .and_then(|_| self.write_reg(X6, x6));
-        let mut data = match data {
-            Ok(data) => {
-                restore_x5?;
-                restore_x6?;
-                data
+        let mut restore = |reg, value| {
+            self.clear_abstractcs_cmderr()?;
+            self.write_reg(reg, value)?;
+            if self.read_reg(reg)? != value {
+                return Err(Error::DmiFailed);
             }
-            Err(err) => {
-                if let Err(e) = restore_x5 {
-                    log::warn!("Failed to restore x5 after CodeFlash read error: {e}");
-                }
-                if let Err(e) = restore_x6 {
-                    log::warn!("Failed to restore x6 after CodeFlash read error: {e}");
-                }
-                return Err(err);
-            }
+            Ok(())
         };
+        let restore_x5 = restore(X5, x5);
+        let restore_x6 = restore(X6, x6);
+        if let Err(e) = restore_x5.and(restore_x6) {
+            if let Err(read_err) = data {
+                log::warn!("DMI read also failed: {read_err}");
+            }
+            return Err(Error::RegisterRestore(Box::new(e)));
+        }
+        let mut data = data?;
         data.drain(..window.skip);
         data.truncate(window.len);
         Ok(data)
     }
 
-    // The same as read_memory, but use DMI
+    /// Low-level word reads. The caller must halt the hart and preserve x5 and x6.
+    /// Use [`ProbeSession::read_memory`] for normal memory dumps.
     pub fn read_memory_by_dmi(&mut self, addr: u32, len: u32) -> Result<Vec<u8>> {
         if len % 4 != 0 {
             return Err(Error::Custom("len must be 4 bytes aligned".to_string()));
@@ -770,13 +829,42 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ch570_code_read_window_handles_zero_aligned_unaligned_and_bounds() {
-        assert_eq!(ch570_code_read_window(0x1000, 0).unwrap(), None);
+    fn ch582_window_stays_within_sram() {
+        let region = DmiRegion::Ch582Sram;
+        assert_eq!(region.window(0x20000000, 0).unwrap(), None);
+        assert_eq!(
+            region.window(0x20000000, 32768).unwrap().unwrap().read_len,
+            32768
+        );
+        assert_eq!(
+            region.window(0x20007ff9, 3).unwrap().unwrap(),
+            ReadWindow {
+                start: 0x20007ff8,
+                read_len: 8,
+                skip: 1,
+                len: 4
+            }
+        );
+        assert_eq!(region.window(0x20007ffc, 1).unwrap().unwrap().len, 4);
+        for (address, len) in [
+            (0x1fffffff, 4),
+            (0x20007ffd, 1),
+            (0x20007ffc, 5),
+            (0x20008000, 4),
+            (0x20000000, u32::MAX),
+        ] {
+            assert!(region.window(address, len).is_err());
+        }
+    }
 
-        let w = ch570_code_read_window(0x0, 8).unwrap().unwrap();
+    #[test]
+    fn ch570_code_read_window_handles_zero_aligned_unaligned_and_bounds() {
+        assert_eq!(DmiRegion::Ch570Code.window(0x1000, 0).unwrap(), None);
+
+        let w = DmiRegion::Ch570Code.window(0x0, 8).unwrap().unwrap();
         assert_eq!(
             w,
-            CodeReadWindow {
+            ReadWindow {
                 start: 0x0,
                 read_len: 8,
                 skip: 0,
@@ -785,10 +873,10 @@ mod tests {
         );
         assert!(w.start + w.read_len <= CH570_CODE_END);
 
-        let w = ch570_code_read_window(0x3bffc, 4).unwrap().unwrap();
+        let w = DmiRegion::Ch570Code.window(0x3bffc, 4).unwrap().unwrap();
         assert_eq!(
             w,
-            CodeReadWindow {
+            ReadWindow {
                 start: 0x3bffc,
                 read_len: 4,
                 skip: 0,
@@ -797,10 +885,10 @@ mod tests {
         );
         assert!(w.start + w.read_len <= CH570_CODE_END);
 
-        let w = ch570_code_read_window(0x3bff8, 8).unwrap().unwrap();
+        let w = DmiRegion::Ch570Code.window(0x3bff8, 8).unwrap().unwrap();
         assert_eq!(
             w,
-            CodeReadWindow {
+            ReadWindow {
                 start: 0x3bff8,
                 read_len: 8,
                 skip: 0,
@@ -810,10 +898,10 @@ mod tests {
         assert_eq!(w.start + w.read_len, CH570_CODE_END);
 
         // Unaligned start within bounds: 0x3bff9..0x3bffd -> read 0x3bff8..0x3c000
-        let w = ch570_code_read_window(0x3bff9, 4).unwrap().unwrap();
+        let w = DmiRegion::Ch570Code.window(0x3bff9, 4).unwrap().unwrap();
         assert_eq!(
             w,
-            CodeReadWindow {
+            ReadWindow {
                 start: 0x3bff8,
                 read_len: 8,
                 skip: 1,
@@ -824,16 +912,19 @@ mod tests {
 
         // Exceeds CH570_CODE_END when rounded up to 4 bytes
         assert!(matches!(
-            ch570_code_read_window(0x3bffe, 1),
+            DmiRegion::Ch570Code.window(0x3bffe, 1),
             Err(Error::Custom(_))
         ));
         assert!(matches!(
-            ch570_code_read_window(0x3c000, 4),
+            DmiRegion::Ch570Code.window(0x3c000, 4),
             Err(Error::Custom(_))
         ));
         assert!(matches!(
-            ch570_code_read_window(0x3bffc, 5),
+            DmiRegion::Ch570Code.window(0x3bffc, 5),
             Err(Error::Custom(_))
         ));
     }
 }
+
+#[cfg(test)]
+mod sram_tests;

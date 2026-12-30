@@ -98,5 +98,6 @@ The data endpoints carry no `81/82` header. Two shapes occur:
   `41 01 01 04` acknowledgement.
 
 For bulk reads, `ProbeSession::read_memory` reverses each 4-byte word to
-compensate for the probe's word order. [CH570/CH572 CodeFlash reads](flows.md#memory-read)
-on LinkE v3.8 and later use DMI instead.
+compensate for the probe's word order. See [Memory read](flows.md#memory-read)
+for the DMI paths used by CH582/CH583 SRAM and by CH570/CH572 CodeFlash
+on LinkE v3.8 and later.

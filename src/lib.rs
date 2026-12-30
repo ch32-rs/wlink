@@ -118,7 +118,7 @@ impl ValueEnum for RiscvChip {
             RiscvChip::CH56X => Some(PossibleValue::new("CH56X")),
             RiscvChip::CH32V20X => Some(PossibleValue::new("CH32V20X")),
             RiscvChip::CH32V30X => Some(PossibleValue::new("CH32V30X")),
-            RiscvChip::CH582 => Some(PossibleValue::new("CH582")),
+            RiscvChip::CH582 => Some(PossibleValue::new("CH582").alias("CH583")),
             RiscvChip::CH585 => Some(PossibleValue::new("CH585")),
             RiscvChip::CH32V003 => Some(PossibleValue::new("CH32V003")),
             RiscvChip::CH8571 => Some(PossibleValue::new("CH8571")),

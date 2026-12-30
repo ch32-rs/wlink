@@ -88,12 +88,25 @@ size still comes from `RiscvChip::write_pack_size` in `src/lib.rs`.
 
 ## Memory read
 
-On LinkE v3.8 and later, `ProbeSession::read_memory` uses [DMI](dmi.md)
-for CH570/CH572 CodeFlash (family `0x8b`, addresses below `0x3c000`).
-The bulk reader returns the same value for erased words (`0xf3f9bda9`)
-and programmed `0xffffffff` words. The DMI path saves and restores
-`x5` and `x6`, rounds the requested length up to a multiple of four
-and rejects reads that would cross the end of CodeFlash.
+`ProbeSession::read_memory` uses [DMI](dmi.md) in two cases.
+
+- CH582/CH583 SRAM (family `0x07`, `0x20000000` through `0x20007fff`).
+  On a CH582 with LinkE v3.7 the bulk reader returned CodeFlash at the
+  same offset even with the hart halted. CodeFlash still uses bulk reads.
+- CH570/CH572 CodeFlash (family `0x8b`, addresses below `0x3c000`) on
+  LinkE v3.8 and later. The bulk reader returns the same value for erased
+  words (`0xf3f9bda9`) and programmed `0xffffffff` words.
+
+DMI reads round the length up to a multiple of four, use aligned loads,
+and reject reads that cross the region boundary. wlink saves and restores
+`x5` and `x6` and skips detach if it cannot verify both restores.
+
+For SRAM dumps, the CLI checks `DMSTATUS` before `AttachChip` because attaching
+can halt the hart. If an existing session reports a halted CH582, the CLI
+skips `OptEnd` to preserve the halt. When the probe cannot report the prior
+state, the usual detach policy applies. Use `--no-detach` to prevent detach
+in that case. Within an attached session, SRAM reads halt a running hart
+for the duration of the read and then resume it.
 
 For other reads, `ProbeSession::read_memory` uses the bulk endpoints.
 
